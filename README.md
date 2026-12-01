@@ -4,7 +4,7 @@
 
 ## 1. 安装并登录
 
-1. 新用户先通过维护者的邀请链接注册 Z-API。已有账号直接进行下一步。[邀请注册 Z-API](https://api.zicc.cc/register?aff=S6HWZVHQ8SGP)
+1. 新用户先注册 Z-API。已有账号直接进行下一步。[邀请注册 Z-API](https://api.zicc.cc/register?aff=S6HWZVHQ8SGP)
 2. 下载 `.tgz` 安装包并解压，在 Magpie 的「插件 → 添加插件」中选择含 `package.json` 的 `package` 文件夹。[下载安装包](https://github.com/dreamees/magpie-zapi-plugin/releases)
 3. 打开「供应商 → Z-API」，选择「账号密码登录」，输入 Z-API 网站的邮箱和密码。已开启两步验证的账号选择右侧按钮，再输入身份验证器中的动态码。
 
