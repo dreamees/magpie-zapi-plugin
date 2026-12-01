@@ -1,0 +1,25 @@
+{
+  "name": "opencode-zicc-auth",
+  "version": "0.6.0-rc.1",
+  "description": "Z-API 多账号登录、已有 API 命名与独立启停、模型分类、官网连通性、额度与每日签到，适配 Magpie。",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": { ".": "./index.mjs", "./server": "./index.mjs" },
+  "files": ["index.mjs", "lib/*.mjs", "README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md", "docs/VALIDATION.md"],
+  "keywords": ["opencode", "opencode-plugin", "magpie-plugin", "zicc", "auth", "provider"],
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test tests/connector.test.mjs",
+    "check:release": "node scripts/check-release.mjs",
+    "smoke:magpie": "node scripts/smoke-magpie.mjs",
+    "smoke:accounts": "node scripts/smoke-accounts.mjs",
+    "pack": "node scripts/pack.mjs"
+  },
+  "magpie": {
+    "name": "Z-API",
+    "summary": { "zh": "多账号登录，已有 API 按名称与账号独立启停，模型分类、官网连通性、余额与多账号签到。", "en": "Multiple accounts, named existing API controls, grouped models, website health, balance and per-account daily check-in." },
+    "maxConcurrency": 4,
+    "options": { "syncMinutes": 10, "disabledGroups": [], "disabledModels": [], "modelOverrides": {} }
+  }
+}
