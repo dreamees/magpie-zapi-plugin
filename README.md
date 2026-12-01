@@ -1,5 +1,5 @@
 # Z-API for Magpie
-
+1. 新用户先注册 Z-API。已有账号直接进行下一步。[邀请注册 Z-API](https://api.zicc.cc/register?aff=S6HWZVHQ8SGP)
 在 Magpie 中管理 Z-API 账号，把已有 API Key 提供的模型接入 Claude Code、Codex 等客户端。这是一款独立社区插件。
 
 ## 核心功能
