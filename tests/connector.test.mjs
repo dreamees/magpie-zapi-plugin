@@ -299,7 +299,7 @@ test("group identity, native APIs and per-model overrides survive duplicate ids"
 test("media outputs are classified separately and respect model and group filters", () => {
   const catalog = [{ group, models: [{ id: "gpt-test" }, { id: "grok-imagine-video" }] }];
   const models = buildModels(catalog);
-  assert.equal(Object.keys(models).length, 2);
+  assert.deepEqual(Object.keys(models), ["g34--gpt-test", "g34--grok-imagine-video", "grok-imagine-video--g34"]);
   assert.deepEqual(models["g34--grok-imagine-video"].capabilities.output, { text: false, video: true });
   assert.deepEqual(buildModels(catalog, { disabledGroups: ["34"] }), {});
   assert.deepEqual(buildModels(catalog, { hide_group_34: true }), {});
@@ -319,7 +319,7 @@ test("model names start with the exact model id or user alias and keep the line 
     { id: "grok-imagine-video" }, { id: "text-embedding-3-large" },
   ] }];
   const models = buildModels(catalog, { modelOverrides: { "g34--gpt-test": { name: "自定义名称" } } });
-  assert.equal(Object.keys(models).length, 4);
+  assert.equal(Object.keys(models).length, 6);
   assert.equal(models["g34--gpt-test"].name, "自定义名称 · 测试 GPT0.1x · ZAPI");
   assert.equal(models["g34--claude-test"].name, "claude-test · 测试 GPT0.1x · ZAPI");
   assert.equal(models["g34--gpt-image-test"].name, "gpt-image-test · 测试 GPT0.1x · ZAPI");
