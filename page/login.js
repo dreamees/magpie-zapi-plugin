@@ -25,6 +25,7 @@ form.addEventListener("submit", async event => {
       document.querySelector("#code").focus();
       status.textContent = "请输入你自己的两步验证码。";
       button.textContent = "验证并同步";
+      button.disabled = false;
       return;
     }
     temporaryToken = "";

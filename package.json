@@ -1,6 +1,6 @@
 {
   "name": "opencode-zicc-auth",
-  "version": "0.6.0-rc.4",
+  "version": "0.6.0-rc.5",
   "description": "Z-API 多账号登录、已有 API 命名与独立启停、模型分类、官网连通性、额度与每日签到，适配 Magpie。",
   "type": "module",
   "main": "./index.mjs",
@@ -10,7 +10,7 @@
   "license": "MIT",
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node --test tests/connector.test.mjs",
+    "test": "node --test tests/connector.test.mjs tests/login.test.mjs",
     "check:release": "node scripts/check-release.mjs",
     "smoke:magpie": "node scripts/smoke-magpie.mjs",
     "smoke:accounts": "node scripts/smoke-accounts.mjs",

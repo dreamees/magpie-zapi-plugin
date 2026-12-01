@@ -24,8 +24,9 @@ function render() {
     title.textContent = model.name;
     const route = document.createElement("span");
     route.textContent = id;
-    label.append(box, document.createElement("div"), title, route);
-    label.lastElementChild.append(title, route);
+    const description = document.createElement("div");
+    description.append(title, route);
+    label.append(box, description);
     list.append(label);
   }
 }
@@ -39,13 +40,14 @@ try {
   const inventory = await (await fetch("inventory")).json();
   document.querySelector("#account").textContent = `快选模型 · ${inventory.account}`;
   selected = new Set(inventory.selected ?? inventory.models.map(model => model.id));
-  inventorySelection = inventory.selected === null;
+  inventorySelection = Array.isArray(inventory.selected);
   restore.disabled = !inventorySelection;
   for (const model of inventory.models) ids.set(model.id, model);
   render();
 } catch (error) {
   document.querySelector("#account").textContent = "模型快选不可用";
   setStatus(error.message || "读取目录失败，请重新打开。");
+  save.disabled = restore.disabled = toggle.disabled = true;
 }
 
 search.addEventListener("input", render);
@@ -70,8 +72,8 @@ async function submit(selection) {
     throw new Error(data.error || "保存失败");
   } catch (error) {
     setStatus(error.message || "保存失败，请重试。");
-  } finally {
-    save.disabled = restore.disabled = toggle.disabled = false;
+    save.disabled = toggle.disabled = false;
+    restore.disabled = !inventorySelection;
   }
 }
 

@@ -684,7 +684,7 @@ test("image JSON and multipart edits retain their payload and use the correct gr
   })).status, 200);
   assert.equal(JSON.parse(sent[0].body).model, "gpt-image-test");
   const form = new FormData();
-  form.set("model", "g34--gpt-image-test");
+  form.set("model", "gpt-image-test--g34");
   form.set("prompt", "synthetic edit");
   form.set("image", new Blob(["synthetic-pixels"], { type: "image/png" }), "example.png");
   assert.equal((await connector.forward(auth, `${SITE}/v1/images/edits`, {
@@ -694,7 +694,7 @@ test("image JSON and multipart edits retain their payload and use the correct gr
   assert.equal(await sent[1].body.get("image").text(), "synthetic-pixels");
   assert.equal(sent[1].headers.get("content-type"), null);
   assert.equal(sent[1].headers.get("authorization"), `Bearer ${key.key}`);
-  assert.equal(form.get("model"), "g34--gpt-image-test");
+  assert.equal(form.get("model"), "gpt-image-test--g34");
   assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-image-test"}' })).status, 400);
 });
 test("video jobs stay bound to their creating account and key when polled or downloaded", async () => {
