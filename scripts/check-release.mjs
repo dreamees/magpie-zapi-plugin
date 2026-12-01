@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { npm } from "./npm.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const safeRoots = new Set(["lib", "tests", "scripts", ".github", "docs"]);
+const safeRoots = new Set(["lib", "page", "tests", "scripts", ".github", "docs"]);
 const safeFiles = new Set(["index.mjs", "package.json", "package-lock.json", "README.md", "LICENSE", "SECURITY.md", "CHANGELOG.md", ".gitignore", ".gitattributes"]);
 const forbidden = /(?:^|\/)(?:\.runtime|\.sandbox|node_modules|artifacts|release|sources|backup)(?:\/|$)|(?:\.vault(?:\.|$)|\.tgz$|catalog\.generated|plugin-auth\.json)/i;
 const patterns = [

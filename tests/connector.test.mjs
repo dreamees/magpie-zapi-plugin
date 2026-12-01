@@ -134,7 +134,7 @@ test("API names and account labels never replace stable model ids or leak raw Ke
   const hooks = await createPlugin({}, {}, { connector });
   const control = hooks.auth.options.find(o => o.key === keyOption(ref, 1));
   assert.match(control.label, /原始 API/);
-  assert.match(control.description, /test@example.invalid/);
+  assert.doesNotMatch(control.description, /test@example.invalid/);
   assert.equal(control.filtersModels, true);
   assert.ok(control.key.length <= 40);
   assert.ok(control.label.length <= 60);
@@ -164,8 +164,7 @@ test("overflow APIs have an unlimited native management form and persist through
   const hooks = await createPlugin({}, {}, { vault, client: connector.client });
   await hooks.provider.models({ models: {} }, { auth });
   assert.equal(hooks.auth.options.length, 16);
-  assert.equal(hooks.auth.methods.length, 3);
-  const manage = hooks.auth.methods[2];
+  const manage = hooks.auth.methods.find(method => method.label.startsWith("更多 API"));
   const selected = manage.prompts[0].options;
   assert.equal(selected.length, 4);
   const result = await manage.authorize({ api: selected[0].value, action: "disable" });
@@ -177,8 +176,9 @@ test("overflow APIs have an unlimited native management form and persist through
   assert.equal((await vault.get(ref)).keyPreferences[id].disabled, true);
   const reloaded = await createPlugin({}, {}, { vault, client: connector.client });
   await reloaded.provider.models({ models: {} }, { auth });
-  assert.match(reloaded.auth.methods[2].prompts[0].options.find(o => o.value === selected[0].value).hint, /已停用/);
-  await reloaded.auth.methods[2].authorize({ api: selected[0].value, action: "enable" });
+  const reopened = reloaded.auth.methods.find(method => method.label === manage.label);
+  assert.match(reopened.prompts[0].options.find(o => o.value === selected[0].value).hint, /已停用/);
+  await reopened.authorize({ api: selected[0].value, action: "enable" });
   assert.equal((await vault.get(ref)).keyPreferences[id].disabled, false);
   assert.equal((await manage.authorize({ api: keyOption("unrelated", id), action: "disable" })).type, "failed");
 });
@@ -225,7 +225,54 @@ test("new accounts cannot displace disabled API shortcuts and lose their prefere
   await hooks.provider.models({ models: {} }, { auth });
   const control = hooks.auth.options.find(o => o.key === keyOption(ref, 1));
   assert.equal(control.default, true);
-  assert.equal(hooks.auth.methods[2].prompts[0].options.length, 1);
+  assert.equal(hooks.auth.methods.find(method => method.label.startsWith("更多 API")).prompts[0].options.length, 1);
+});
+test("registration opens the configured website and model selections apply only to the chosen account", async () => {
+  const { connector, auth, ref, vault } = await fixture();
+  const hooks = await createPlugin({}, {}, { connector });
+  const registration = hooks.auth.methods.find(method => method.label === "立即注册");
+  assert.equal((await registration.authorize()).url, "https://api.zicc.cc/register?aff=S6HWZVHQ8SGP");
+  await connector.models(auth, {}, { force: true });
+  const second = vault.ref(456);
+  await vault.put(second, { ...await vault.get(ref), user: { id: 456 } });
+  const inventory = await connector.modelSelection(ref);
+  assert.deepEqual(inventory.models.map(model => model.id), ["g34--gpt-test"]);
+  await assert.rejects(connector.saveSelection(ref, ["g34--unknown"], null));
+  await connector.saveSelection(ref, [], null);
+  assert.deepEqual(Object.keys(await connector.models(auth)), []);
+  assert.equal((await connector.forward(auth, SITE + "/v1/responses", { body: JSON.stringify({ model: "g34--gpt-test" }) })).status, 403);
+  assert.ok((await connector.models({ zapiVault: second }))["g34--gpt-test"]);
+  await assert.rejects(connector.saveSelection(ref, null, null));
+  await connector.saveSelection(ref, null, []);
+  assert.ok((await connector.models(auth))["g34--gpt-test"]);
+});
+
+test("browser login and account model picker expose only the required local pages", async () => {
+  const { connector, auth, ref } = await fixture();
+  await connector.models(auth, {}, { force: true });
+  const hooks = await createPlugin({}, {}, { connector });
+  assert.deepEqual(hooks.auth.methods.slice(0, 4).map(method => method.label), [
+    "账号密码登录", "打开浏览器登录", "立即注册", "按账号快选模型",
+  ]);
+  const pickerMethod = hooks.auth.methods.find(method => method.label === "按账号快选模型");
+  const picker = await pickerMethod.authorize({ account: ref });
+  assert.match(picker.instructions, /其他账号不受影响/);
+  const inventory = await (await fetch(`${picker.url}inventory`)).json();
+  assert.match(inventory.account, /#123/);
+  assert.deepEqual(inventory.models.map(model => model.id), ["g34--gpt-test"]);
+  assert.equal(inventory.selected, null);
+  const selection = await fetch(`${picker.url}selection`, {
+    method: "POST", headers: { "content-type": "application/json", origin: new URL(picker.url).origin },
+    body: JSON.stringify({ selection: [] }),
+  });
+  assert.equal(selection.status, 200);
+  const applied = (await picker.callback());
+  assert.equal(applied.type, "success");
+  assert.deepEqual(Object.keys(await connector.models(applied)), []);
+  const second = await pickerMethod.authorize({ account: ref });
+  const reopened = await (await fetch(`${second.url}inventory`)).json();
+  assert.deepEqual(reopened.selected, []);
+  second.close();
 });
 async function fixture({ client = {}, options = {} } = {}) {
   const vault = new MemoryVault(), ref = vault.ref(123);
@@ -778,7 +825,8 @@ test("native password sign-in returns OAuth references and never stores the pass
   const hooks = await createPlugin({}, {}, { connector });
   const method = hooks.auth.methods[0];
   assert.equal(method.keyless, true);
-  assert.deepEqual(method.prompts.map(prompt => prompt.type), ["text", "password"]);
+  assert.equal(method.label, "账号密码登录");
+  assert.deepEqual(method.prompts.map(prompt => prompt.type), ["text", "password", "text"]);
   const inputs = { email: "test@example.invalid", password: "synthetic-password-never-save", code: "" };
   const auth = await method.authorize(inputs);
   assert.equal(auth.type, "success");
@@ -810,11 +858,11 @@ test("two-factor sign-in exchanges the visible authenticator code without retain
     },
   } });
   const hooks = await createPlugin({}, {}, { connector });
-  const method = hooks.auth.methods[1];
+  const method = hooks.auth.methods[0];
   const prompt = method.prompts.find(prompt => prompt.key === "code");
   assert.equal(prompt.type, "text");
-  assert.match(prompt.message, /身份验证器/);
-  assert.ok(prompt.validate(""));
+  assert.match(prompt.message, /两步验证动态码/);
+  assert.equal(prompt.validate(""), undefined);
   assert.ok(prompt.validate("not-a-code"));
   assert.equal(prompt.validate("012345"), undefined);
   const inputs = { email: "test@example.invalid", password: "synthetic-password-never-save", code: " 012345 " };
@@ -840,7 +888,7 @@ test("normal sign-in directs a protected account to the two-factor method withou
   const inputs = { email: "test@example.invalid", password: "synthetic-password" };
   const result = await hooks.auth.methods[0].authorize(inputs);
   assert.equal(result.type, "failed");
-  assert.match(result.error, /账号密码 \+ 两步验证/);
+  assert.match(result.error, /账号密码登录/);
   assert.equal(calls, 1);
   assert.equal(JSON.stringify([...vault.values.values()]), before);
   assert.equal(inputs.password, "");
@@ -854,7 +902,7 @@ test("two-factor sign-in clears password and code after an invalid challenge res
   } });
   const hooks = await createPlugin({}, {}, { connector });
   const inputs = { email: "test@example.invalid", password: "synthetic-password", code: "012345" };
-  assert.equal((await hooks.auth.methods[1].authorize(inputs)).type, "failed");
+  assert.equal((await hooks.auth.methods[0].authorize(inputs)).type, "failed");
   assert.equal(inputs.password, "");
   assert.equal(inputs.code, "");
 });
