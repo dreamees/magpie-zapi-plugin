@@ -6,7 +6,7 @@ import path from "node:path";
 import { Connector } from "../lib/connector.mjs";
 import { MemoryVault, Vault } from "../lib/vault.mjs";
 import { ZapiClient, SiteError, SITE } from "../lib/client.mjs";
-import { modelKey, buildModels, keyUsable, category } from "../lib/models.mjs";
+import { buildModels, keyUsable, category } from "../lib/models.mjs";
 import { createPlugin, dataDirectory } from "../lib/plugin.mjs";
 import { parseMonitors, monitorWindow, monitorSummary } from "../lib/health.mjs";
 import { keyOption } from "../lib/keys.mjs";
@@ -29,9 +29,9 @@ test("picker uses the unique eligible API label and falls back for shared or sen
   ] };
   await vault.put(ref, data);
   const models = await connector.models(auth);
-  assert.equal(models["g34--claude-only"].name, "Claude Opus 5.5 · Claude 高智商0.55x · ZAPI");
-  assert.equal(models["g34--claude-shared"].name, "claude-shared · 测试 GPT0.55x · ZAPI");
-  assert.equal(models["g34--claude-second"].name, "claude-second · 测试 GPT0.55x · ZAPI");
+  assert.equal(models["claude-only--g34"].name, "Claude Opus 5.5 · Claude 高智商0.55x · ZAPI");
+  assert.equal(models["claude-shared--g34"].name, "claude-shared · 测试 GPT0.55x · ZAPI");
+  assert.equal(models["claude-second--g34"].name, "claude-second · 测试 GPT0.55x · ZAPI");
 });
 
 test("native quota separates absent balance from zero and tolerates invalid reset dates", async () => {
@@ -70,13 +70,13 @@ test("named API switches are account scoped and preserve shared models and actua
   } });
   await connector.models(auth, {}, { force: true });
   options[keyOption(ref, 1)] = true;
-  assert.deepEqual(Object.keys(await connector.models(auth)).sort(), ["g34--gpt-only-b", "g34--gpt-shared"]);
-  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-only-a"}' })).status, 403);
-  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-shared"}' })).status, 200);
+  assert.deepEqual(Object.keys(await connector.models(auth)).sort(), ["gpt-only-b--g34", "gpt-shared--g34"]);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-only-a--g34"}' })).status, 403);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-shared--g34"}' })).status, 200);
   assert.deepEqual(sent, ["Bearer synthetic-second-key"]);
   const otherRef = vault.ref(456);
   await vault.put(otherRef, { ...seed(), user: { id: 456, email: "other@example.invalid", balance: 9 } });
-  assert.ok((await connector.models({ zapiVault: otherRef }))["g34--gpt-test"]);
+  assert.ok((await connector.models({ zapiVault: otherRef }))["gpt-test--g34"]);
   assert.notEqual(keyOption(ref, 1), keyOption(otherRef, 1));
   const usage = await connector.usage(auth);
   assert.ok(usage.windows.some(w => w.name === "API · 工作 API (#1)" && /本机已停用/.test(w.display)));
@@ -84,12 +84,12 @@ test("named API switches are account scoped and preserve shared models and actua
   assert.ok(usage.windows.find(w => w.name === "API 管理").display.includes("test@example.invalid"));
   first.name = "网站上的新名称";
   await connector.models(auth, {}, { force: true });
-  assert.ok(!(await connector.models(auth))["g34--gpt-only-a"]);
+  assert.ok(!(await connector.models(auth))["gpt-only-a--g34"]);
   assert.ok((await connector.usage(auth)).windows.some(w => w.name.includes("网站上的新名称") && /本机已停用/.test(w.display)));
   options[keyOption(ref, 2)] = true;
   assert.deepEqual(await connector.models(auth), {});
   options[keyOption(ref, 1)] = false;
-  assert.ok((await connector.models(auth))["g34--gpt-only-a"]);
+  assert.ok((await connector.models(auth))["gpt-only-a--g34"]);
 });
 test("disabling the creating API prevents video polling through another enabled API", async () => {
   let sent = false;
@@ -119,13 +119,13 @@ test("API controls rehydrate before forwarding from a fresh host and skip disabl
   // The live source may discover its switches during this first request.
   options[keyOption(ref, 1)] = true;
   const loader = await hooks.auth.loader(async () => auth);
-  assert.equal((await loader.fetch(`${SITE}/v1/responses`, { body: '{"model":"g34--gpt-test"}' })).status, 403);
+  assert.equal((await loader.fetch(`${SITE}/v1/responses`, { body: '{"model":"gpt-test--g34"}' })).status, 403);
   assert.equal(sent, 0);
   await hooks.provider.models({ models: {} }, { auth });
   assert.equal(calls, 0);
   assert.ok(hooks.auth.options.some(o => o.key === keyOption(ref, 1)));
   options[keyOption(ref, 1)] = false;
-  assert.ok((await hooks.provider.models({ models: {} }, { auth }))["g34--gpt-test"]);
+  assert.ok((await hooks.provider.models({ models: {} }, { auth }))["gpt-test--g34"]);
   assert.equal(calls, 1);
 });
 test("API names and account labels never replace stable model ids or leak raw Keys", async () => {
@@ -154,7 +154,7 @@ test("local API disable and restore publish changed scopes even when the website
   assert.equal(disabled[Symbol.for("magpie.fellBack")], undefined);
   options[keyOption(ref, 1)] = false;
   const restored = await connector.models(auth, {}, { force: true });
-  assert.ok(restored["g34--gpt-test"]);
+  assert.ok(restored["gpt-test--g34"]);
   assert.equal(restored[Symbol.for("magpie.fellBack")], undefined);
   assert.equal((await connector.models(auth, {}, { force: true }))[Symbol.for("magpie.fellBack")], true);
 });
@@ -236,15 +236,15 @@ test("registration opens the configured website and model selections apply only 
   const second = vault.ref(456);
   await vault.put(second, { ...await vault.get(ref), user: { id: 456 } });
   const inventory = await connector.modelSelection(ref);
-  assert.deepEqual(inventory.models.map(model => model.id), ["g34--gpt-test"]);
-  await assert.rejects(connector.saveSelection(ref, ["g34--unknown"], null));
+  assert.deepEqual(inventory.models.map(model => model.id), ["gpt-test--g34"]);
+  await assert.rejects(connector.saveSelection(ref, ["unknown--g34"], null));
   await connector.saveSelection(ref, [], null);
   assert.deepEqual(Object.keys(await connector.models(auth)), []);
-  assert.equal((await connector.forward(auth, SITE + "/v1/responses", { body: JSON.stringify({ model: "g34--gpt-test" }) })).status, 403);
-  assert.ok((await connector.models({ zapiVault: second }))["g34--gpt-test"]);
+  assert.equal((await connector.forward(auth, SITE + "/v1/responses", { body: JSON.stringify({ model: "gpt-test--g34" }) })).status, 403);
+  assert.ok((await connector.models({ zapiVault: second }))["gpt-test--g34"]);
   await assert.rejects(connector.saveSelection(ref, null, null));
   await connector.saveSelection(ref, null, []);
-  assert.ok((await connector.models(auth))["g34--gpt-test"]);
+  assert.ok((await connector.models(auth))["gpt-test--g34"]);
 });
 
 test("browser login and account model picker expose only the required local pages", async () => {
@@ -259,7 +259,7 @@ test("browser login and account model picker expose only the required local page
   assert.match(picker.instructions, /其他账号不受影响/);
   const inventory = await (await fetch(`${picker.url}inventory`)).json();
   assert.match(inventory.account, /#123/);
-  assert.deepEqual(inventory.models.map(model => model.id), ["g34--gpt-test"]);
+  assert.deepEqual(inventory.models.map(model => model.id), ["gpt-test--g34"]);
   assert.equal(inventory.selected, null);
   const selection = await fetch(`${picker.url}selection`, {
     method: "POST", headers: { "content-type": "application/json", origin: new URL(picker.url).origin },
@@ -288,29 +288,29 @@ async function fixture({ client = {}, options = {} } = {}) {
 
 test("group identity, native APIs and per-model overrides survive duplicate ids", () => {
   const catalog = [seed().catalog[0], { group: { ...group, id: 35, platform: "gemini" }, models: [{ id: "gpt-test" }] }];
-  const models = buildModels(catalog, { modelOverrides: { "g34--gpt-test": { protocol: "chat", context: 64000, output: 1024 } } });
+  const models = buildModels(catalog, { modelOverrides: { "gpt-test--g34": { protocol: "chat", context: 64000, output: 1024 } } });
   assert.equal(Object.keys(models).length, 2);
-  assert.equal(models["g34--gpt-test"].api.npm, "@ai-sdk/openai-compatible");
-  assert.equal(models["g35--gpt-test"].api.url, `${SITE}/v1`);
-  assert.equal(models["g34--gpt-test"].limit.output, 1024);
-  assert.equal(models["g34--gpt-test"].rate, 0.1);
-  assert.equal(models["g34--gpt-test"].free, undefined);
+  assert.equal(models["gpt-test--g34"].api.npm, "@ai-sdk/openai-compatible");
+  assert.equal(models["gpt-test--g35"].api.url, `${SITE}/v1`);
+  assert.equal(models["gpt-test--g34"].limit.output, 1024);
+  assert.equal(models["gpt-test--g34"].rate, 0.1);
+  assert.equal(models["gpt-test--g34"].free, undefined);
 });
 test("media outputs are classified separately and respect model and group filters", () => {
   const catalog = [{ group, models: [{ id: "gpt-test" }, { id: "grok-imagine-video" }] }];
   const models = buildModels(catalog);
-  assert.deepEqual(Object.keys(models), ["g34--gpt-test", "g34--grok-imagine-video", "grok-imagine-video--g34"]);
-  assert.deepEqual(models["g34--grok-imagine-video"].capabilities.output, { text: false, video: true });
+  assert.deepEqual(Object.keys(models), ["gpt-test--g34", "grok-imagine-video--g34"]);
+  assert.deepEqual(models["grok-imagine-video--g34"].capabilities.output, { text: false, video: true });
   assert.deepEqual(buildModels(catalog, { disabledGroups: ["34"] }), {});
   assert.deepEqual(buildModels(catalog, { hide_group_34: true }), {});
-  assert.deepEqual(buildModels(catalog, { disabledModels: [modelKey(34, "gpt-test")], hide_videos: true }), {});
+  assert.deepEqual(buildModels(catalog, { disabledModels: ["gpt-test--g34"], hide_videos: true }), {});
 });
 test("mixed upstream groups use each model family's native API and filter", () => {
   const catalog = [{ group: { ...group, platform: "gemini" }, models: [{ id: "claude-sonnet-4-5" }, { id: "gemini-2.5-pro" }, { id: "gpt-4.1" }] }];
   const models = buildModels(catalog);
-  assert.equal(models["g34--claude-sonnet-4-5"].api.npm, "@ai-sdk/anthropic");
-  assert.equal(models["g34--gemini-2.5-pro"].api.npm, "@ai-sdk/google");
-  assert.equal(models["g34--gpt-4.1"].capabilities.reasoning, false);
+  assert.equal(models["claude-sonnet-4-5--g34"].api.npm, "@ai-sdk/anthropic");
+  assert.equal(models["gemini-2.5-pro--g34"].api.npm, "@ai-sdk/google");
+  assert.equal(models["gpt-4.1--g34"].capabilities.reasoning, false);
   assert.equal(Object.keys(buildModels(catalog, { hide_claude: true })).length, 2);
 });
 test("model names start with the exact model id or user alias and keep the line at the end", () => {
@@ -318,13 +318,13 @@ test("model names start with the exact model id or user alias and keep the line 
     { id: "gpt-test" }, { id: "claude-test" }, { id: "gpt-image-test" },
     { id: "grok-imagine-video" }, { id: "text-embedding-3-large" },
   ] }];
-  const models = buildModels(catalog, { modelOverrides: { "g34--gpt-test": { name: "自定义名称" } } });
-  assert.equal(Object.keys(models).length, 6);
-  assert.equal(models["g34--gpt-test"].name, "自定义名称 · 测试 GPT0.1x · ZAPI");
-  assert.equal(models["g34--claude-test"].name, "claude-test · 测试 GPT0.1x · ZAPI");
-  assert.equal(models["g34--gpt-image-test"].name, "gpt-image-test · 测试 GPT0.1x · ZAPI");
-  assert.equal(models["g34--grok-imagine-video"].name, "grok-imagine-video · 测试 GPT0.1x · ZAPI");
-  assert.equal(models["g34--gpt-image-test"].capabilities.output.text, false);
+  const models = buildModels(catalog, { modelOverrides: { "gpt-test--g34": { name: "自定义名称" } } });
+  assert.equal(Object.keys(models).length, 4);
+  assert.equal(models["gpt-test--g34"].name, "自定义名称 · 测试 GPT0.1x · ZAPI");
+  assert.equal(models["claude-test--g34"].name, "claude-test · 测试 GPT0.1x · ZAPI");
+  assert.equal(models["gpt-image-test--g34"].name, "gpt-image-test · 测试 GPT0.1x · ZAPI");
+  assert.equal(models["grok-imagine-video--g34"].name, "grok-imagine-video · 测试 GPT0.1x · ZAPI");
+  assert.equal(models["gpt-image-test--g34"].capabilities.output.text, false);
   assert.equal(category("text-embedding-3-large"), "向量");
   assert.equal(category({ id: "unknown-generator", type: "image" }), "图像");
   assert.equal(category({ id: "unknown-generator", output_modalities: ["video"] }), "视频");
@@ -338,17 +338,17 @@ test("families stay together and effort variants stay beside their base model", 
     { group: { ...group, id: 37, platform: "grok" }, models: [{ id: "grok-4" }] },
   ];
   assert.deepEqual(Object.keys(buildModels(catalog)), [
-    "g35--gpt-6.1", "g35--gpt-6.1-high", "g35--gpt-5", "g36--claude-sonnet-4-5",
-    "g34--gemini-2.5-pro", "g34--gemini-2.5-pro-high", "g34--gemini-2.5-flash", "g37--grok-4",
+    "gpt-6.1--g35", "gpt-6.1-high--g35", "gpt-5--g35", "claude-sonnet-4-5--g36",
+    "gemini-2.5-pro--g34", "gemini-2.5-pro-high--g34", "gemini-2.5-flash--g34", "grok-4--g37",
   ]);
 });
 test("category focus supports multiple families, stable ids and direct-request filtering", async () => {
   const catalog = [{ group, models: [{ id: "gpt-test" }, { id: "claude-test" }, { id: "gemini-test" }] }];
-  assert.deepEqual(Object.keys(buildModels(catalog, { only_claude: true })), ["g34--claude-test"]);
-  assert.deepEqual(Object.keys(buildModels(catalog, { only_claude: true, only_gemini: true })), ["g34--claude-test", "g34--gemini-test"]);
+  assert.deepEqual(Object.keys(buildModels(catalog, { only_claude: true })), ["claude-test--g34"]);
+  assert.deepEqual(Object.keys(buildModels(catalog, { only_claude: true, only_gemini: true })), ["claude-test--g34", "gemini-test--g34"]);
   assert.equal(Object.keys(buildModels(catalog, { only_claude: false })).length, 3);
   const { connector, auth } = await fixture({ options: { only_claude: true } });
-  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-test"}' })).status, 403);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-test--g34"}' })).status, 403);
   const hooks = await createPlugin({}, {}, {
     connector: { groups: () => Array.from({ length: 8 }, (_, id) => ({ id: id + 1, name: `Synthetic ${id + 1}` })) },
   });
@@ -474,7 +474,7 @@ test("expired website sessions are reported to Magpie and cannot send cached mod
   const data = await vault.get(ref); data.expires = 0; data.syncAt = 0; await vault.put(ref, data);
   await assert.rejects(connector.models(auth), error => error.signIn === "expired");
   assert.equal((await connector.usage(auth)).signIn, "expired");
-  const response = await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-test"}' });
+  const response = await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-test--g34"}' });
   assert.equal(response.status, 401);
   assert.equal(response.headers.get("x-magpie-sign-in"), "expired");
   assert.equal(calls, 0);
@@ -525,7 +525,7 @@ test("every key is listed and each model routes only through a key that listed i
   assert.equal(data.catalog[0].models.length, 3);
   assert.deepEqual(data.catalog[0].models.find(model => model.id === "gpt-second-only").keyIds, [2]);
   assert.deepEqual(data.catalog[0].models.find(model => model.id === "gpt-shared").keyIds, [1, 2]);
-  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-second-only"}' })).status, 200);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-second-only--g34"}' })).status, 200);
   assert.deepEqual(sent, ["Bearer synthetic-second-key"]);
   const hooks = await createPlugin({}, {}, { connector });
   assert.ok(hooks.auth.options.some(option => option.key === "hide_group_34" && option.filtersModels));
@@ -578,16 +578,16 @@ test("two accounts keep separate models, keys, balances and concurrent sync stat
   const [firstModels, secondModels] = await Promise.all([
     connector.models(auth, {}, { force: true }), connector.models(secondAuth, {}, { force: true }),
   ]);
-  assert.ok(firstModels["g34--gpt-first-account"]);
-  assert.equal(firstModels["g34--gpt-second-account"], undefined);
-  assert.ok(secondModels["g34--gpt-second-account"]);
-  assert.equal(secondModels["g34--gpt-first-account"], undefined);
+  assert.ok(firstModels["gpt-first-account--g34"]);
+  assert.equal(firstModels["gpt-second-account--g34"], undefined);
+  assert.ok(secondModels["gpt-second-account--g34"]);
+  assert.equal(secondModels["gpt-first-account--g34"], undefined);
   assert.equal((await connector.usage(auth)).balance, "$12.3000");
   assert.equal((await connector.usage(secondAuth)).balance, "$7.0000");
-  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-second-account"}' })).status, 403);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-second-account--g34"}' })).status, 403);
   assert.equal(sent.length, 0);
   for (const account of [auth, secondAuth])
-    assert.equal((await connector.forward(account, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-shared"}' })).status, 200);
+    assert.equal((await connector.forward(account, `${SITE}/v1/responses`, { body: '{"model":"gpt-shared--g34"}' })).status, 200);
   assert.deepEqual(sent, [`Bearer ${key.key}`, "Bearer synthetic-account-b-key"]);
   assert.equal((await vault.get(ref)).user.id, 123);
   assert.equal((await vault.get(secondRef)).user.id, 456);
@@ -601,7 +601,7 @@ test("an expired first account cannot prevent a second account's directory from 
   second.user = { ...second.user, id: 456, email: "second@example.invalid" };
   await vault.put(secondRef, second);
   await assert.rejects(connector.models(auth, {}, { force: true }), error => error.signIn === "expired");
-  assert.ok((await connector.models({ zapiVault: secondRef }))["g34--gpt-test"]);
+  assert.ok((await connector.models({ zapiVault: secondRef }))["gpt-test--g34"]);
   assert.ok((await vault.get(secondRef)).expires > Date.now());
 });
 test("cancelled sync never commits a partially retrieved credential inventory", async () => {
@@ -630,7 +630,7 @@ test("native model catalog never contains account credentials or wallet", async 
   const models = await connector.models(auth, {}, { force: true });
   const text = JSON.stringify(models);
   for (const privateValue of [key.key, "test@example.invalid", "fake-access", "fake-refresh", '"balance"', '"user"', '"keys"']) assert.ok(!text.includes(privateValue));
-  assert.ok(models["g34--gpt-test"]);
+  assert.ok(models["gpt-test--g34"]);
 });
 test("streaming forwards original bytes, rewrites group model and removes foreign credentials", async () => {
   let forwarded;
@@ -642,7 +642,7 @@ test("streaming forwards original bytes, rewrites group model and removes foreig
   const abort = new AbortController();
   const response = await connector.forward(auth, `${SITE}/v1/responses`, {
     method: "POST", headers: { authorization: "Bearer magpie-client-key", cookie: "private-cookie", "x-goog-api-key": "wrong-key" },
-    body: JSON.stringify({ model: "g34--gpt-test", input: "synthetic", stream: true }), signal: abort.signal,
+    body: JSON.stringify({ model: "gpt-test--g34", input: "synthetic", stream: true }), signal: abort.signal,
   });
   assert.equal(await response.text(), bytes);
   assert.equal(forwarded.init.headers.get("authorization"), `Bearer ${key.key}`);
@@ -655,7 +655,7 @@ test("streaming forwards original bytes, rewrites group model and removes foreig
 test("foreign origins and administrative paths never receive a key", async () => {
   let calls = 0;
   const { connector, auth } = await fixture({ client: { fetch: async () => { calls++; return new Response("unexpected"); } } });
-  const init = { method: "POST", body: JSON.stringify({ model: "g34--gpt-test" }) };
+  const init = { method: "POST", body: JSON.stringify({ model: "gpt-test--g34" }) };
   assert.equal((await connector.forward(auth, "https://unrelated.invalid/v1/responses", init)).status, 403);
   assert.equal((await connector.forward(auth, `${SITE}/api/v1/auth/me`, init)).status, 403);
   assert.equal(calls, 0);
@@ -665,10 +665,10 @@ test("native protocol overrides select the matching authentication headers", asy
   const { connector, auth } = await fixture({ client: { fetch: async (_url, init) => {
     headers = init.headers; return new Response("ok");
   } } });
-  assert.equal((await connector.forward(auth, `${SITE}/v1/messages`, { body: '{"model":"g34--gpt-test"}' })).status, 200);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/messages`, { body: '{"model":"gpt-test--g34"}' })).status, 200);
   assert.equal(headers.get("x-api-key"), key.key);
   assert.equal(headers.get("anthropic-version"), "2023-06-01");
-  const conflict = await connector.forward(auth, `${SITE}/v1beta/models/g34--gpt-test:generateContent`, { body: '{"model":"g35--other"}' });
+  const conflict = await connector.forward(auth, `${SITE}/v1beta/models/gpt-test--g34:generateContent`, { body: '{"model":"other--g35"}' });
   assert.equal(conflict.status, 400);
 });
 test("image JSON and multipart edits retain their payload and use the correct grouped key", async () => {
@@ -680,7 +680,7 @@ test("image JSON and multipart edits retain their payload and use the correct gr
   data.catalog[0].models = [{ id: "gpt-image-test" }];
   await vault.put(ref, data);
   assert.equal((await connector.forward(auth, `${SITE}/v1/images/generations`, {
-    body: '{"model":"g34--gpt-image-test","prompt":"synthetic","n":1}',
+    body: '{"model":"gpt-image-test--g34","prompt":"synthetic","n":1}',
   })).status, 200);
   assert.equal(JSON.parse(sent[0].body).model, "gpt-image-test");
   const form = new FormData();
@@ -695,7 +695,7 @@ test("image JSON and multipart edits retain their payload and use the correct gr
   assert.equal(sent[1].headers.get("content-type"), null);
   assert.equal(sent[1].headers.get("authorization"), `Bearer ${key.key}`);
   assert.equal(form.get("model"), "gpt-image-test--g34");
-  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-image-test"}' })).status, 400);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-image-test--g34"}' })).status, 400);
 });
 test("video jobs stay bound to their creating account and key when polled or downloaded", async () => {
   const sent = [];
@@ -706,7 +706,7 @@ test("video jobs stay bound to their creating account and key when polled or dow
     },
   } });
   const data = await vault.get(ref); data.catalog[0].models = [{ id: "grok-imagine-video" }]; await vault.put(ref, data);
-  const create = await connector.forward(auth, `${SITE}/v1/videos`, { body: '{"model":"g34--grok-imagine-video","prompt":"synthetic"}' });
+  const create = await connector.forward(auth, `${SITE}/v1/videos`, { body: '{"model":"grok-imagine-video--g34","prompt":"synthetic"}' });
   assert.equal(create.status, 200);
   const saved = await vault.get(ref);
   assert.equal(saved.mediaJobs.video_synthetic.keyId, key.id);
@@ -731,15 +731,15 @@ test("a video job accepted upstream is not turned into a retryable failure by lo
   } });
   const data = await vault.get(ref); data.catalog[0].models = [{ id: "grok-imagine-video" }]; await vault.put(ref, data);
   vault.put = async () => { throw new Error("synthetic disk failure"); };
-  const response = await connector.forward(auth, `${SITE}/v1/videos`, { body: '{"model":"g34--grok-imagine-video","prompt":"synthetic"}' });
+  const response = await connector.forward(auth, `${SITE}/v1/videos`, { body: '{"model":"grok-imagine-video--g34","prompt":"synthetic"}' });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).id, "video_synthetic");
   assert.equal(response.headers.get("x-zapi-job-record"), "unavailable");
   assert.equal(calls, 1);
 });
 test("disabled model cannot be requested by guessing its id", async () => {
-  const { connector, auth } = await fixture({ options: { disabledModels: ["g34--gpt-test"] } });
-  const response = await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-test"}' });
+  const { connector, auth } = await fixture({ options: { disabledModels: ["gpt-test--g34"] } });
+  const response = await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-test--g34"}' });
   assert.equal(response.status, 403);
 });
 test("Gemini URL and body use original id and no query-string API key", async () => {
@@ -751,7 +751,7 @@ test("Gemini URL and body use original id and no query-string API key", async ()
   data.catalog[0].group = { ...group, platform: "gemini" };
   data.catalog[0].models = [{ id: "gemini-test" }];
   await vault.put(ref, data);
-  await connector.forward(auth, `${SITE}/v1beta/models/g34--gemini-test:streamGenerateContent?alt=sse&key=wrong`, { body: '{"contents":[]}' });
+  await connector.forward(auth, `${SITE}/v1beta/models/gemini-test--g34:streamGenerateContent?alt=sse&key=wrong`, { body: '{"contents":[]}' });
   assert.equal(new URL(forwarded.url).pathname, "/v1beta/models/gemini-test:streamGenerateContent");
   assert.equal(new URL(forwarded.url).searchParams.has("key"), false);
   assert.equal(forwarded.init.headers.get("x-goog-api-key"), key.key);
@@ -759,7 +759,7 @@ test("Gemini URL and body use original id and no query-string API key", async ()
 test("401 on one model key is a group error; 5xx is not retried", async () => {
   let calls = 0;
   const { connector, auth } = await fixture({ client: { fetch: async () => { calls++; return new Response("", { status: 401 }); } } });
-  const init = { body: '{"model":"g34--gpt-test"}' };
+  const init = { body: '{"model":"gpt-test--g34"}' };
   assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, init)).status, 403);
   connector.client.fetch = async () => { calls++; return new Response("upstream", { status: 503 }); };
   assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, init)).status, 503);
@@ -959,9 +959,9 @@ test("native family switches and lowest-rate choice also protect direct model re
   assert.equal(Object.keys(await connector.models(auth)).length, 1);
   options.include_openai = false;
   assert.equal(Object.keys(await connector.models(auth)).length, 0);
-  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"g34--gpt-test"}' })).status, 403);
+  assert.equal((await connector.forward(auth, `${SITE}/v1/responses`, { body: '{"model":"gpt-test--g34"}' })).status, 403);
   const catalog = [seed().catalog[0], { group: { ...group, id: 35, rate_multiplier: 0.05 }, models: [{ id: "gpt-test" }] }];
-  assert.deepEqual(Object.keys(buildModels(catalog, { cheapest_only: true })), ["g35--gpt-test"]);
+  assert.deepEqual(Object.keys(buildModels(catalog, { cheapest_only: true })), ["gpt-test--g35"]);
   assert.equal(Object.keys(buildModels(catalog, { hide_openai: true })).length, 0);
 });
 test("one denied group cannot hide a healthy wallet on the native account card", async () => {

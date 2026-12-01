@@ -101,11 +101,11 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   const providers = await (await fetch(base + "/api/providers", { headers })).json();
   const provider = providers.providers.find(item => item.id === "zapi-connect");
   assert.equal(provider.account.logins.length, 2);
-  for (const id of ["g901--gpt-only-a", "g901--gpt-only-b", "g901--gpt-shared"])
+  for (const id of ["gpt-only-a--g901", "gpt-only-b--g901", "gpt-shared--g901"])
     assert.ok(provider.models.some(model => model.id === id), "第二账号独有模型未进入并集");
-  assert.ok(provider.models.every(model => model.name === model.id.replace(/^g901--|--g901$/g, "") + " · 同名 API0.55x · ZAPI"));
-  assert.deepEqual(provider.drawIds.sort(), ["g901--gpt-image-fixture", "gpt-image-fixture--g901"]);
-  assert.deepEqual(provider.filmIds.sort(), ["g901--grok-imagine-video-fixture", "grok-imagine-video-fixture--g901"]);
+  assert.ok(provider.models.every(model => model.name === model.id.replace(/--g901$/g, "") + " · 同名 API0.55x · ZAPI"));
+  assert.deepEqual(provider.drawIds.sort(), ["gpt-image-fixture--g901"]);
+  assert.deepEqual(provider.filmIds.sort(), ["grok-imagine-video-fixture--g901"]);
   const quotaRefresh = await fetch(base + "/api/usage/quotas/refresh?provider=zapi-connect", { method: "POST", headers, body: "{}" });
   assert.ok(quotaRefresh.ok, "隔离账号监测卡片刷新失败");
   await quotaRefresh.body?.cancel();
@@ -129,9 +129,9 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   };
   const disabled = await setOption(firstKey, true);
   assert.equal(disabled.account.logins.length, 2);
-  assert.ok(!disabled.models.some(model => model.id === "g901--gpt-only-a"));
-  assert.ok(disabled.models.some(model => model.id === "g901--gpt-only-b"));
-  assert.ok(disabled.models.some(model => model.id === "g901--gpt-shared"));
+  assert.ok(!disabled.models.some(model => model.id === "gpt-only-a--g901"));
+  assert.ok(disabled.models.some(model => model.id === "gpt-only-b--g901"));
+  assert.ok(disabled.models.some(model => model.id === "gpt-shared--g901"));
   const noApis = await setOption(secondKey, true);
   assert.equal(noApis.models.length, 0, "两个账号的 API 全关后不能留下虚假可用模型");
   const checkin = await fetch(base + "/api/usage/plugin-checkin", {
@@ -153,7 +153,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.ok(filtered.ok, "原生分类目录刷新失败");
   await filtered.body?.cancel();
   const focused = (await (await fetch(base + "/api/providers", { headers })).json()).providers.find(item => item.id === "zapi-connect");
-  assert.deepEqual(focused.models.map(model => model.id), ["g901--claude-fixture"]);
+  assert.deepEqual(focused.models.map(model => model.id), ["claude-fixture--g901"]);
   console.log(JSON.stringify({
     isolated: true, syntheticAccounts: 2, nativeAccountCards: 2, accountModelUnionVerified: true,
     modelFirstNamesVerified: true, nativeCategoryFilterVerified: true, nativeHealthCardsVerified: true,
