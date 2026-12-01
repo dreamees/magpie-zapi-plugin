@@ -8,6 +8,10 @@
   "files": ["index.mjs", "lib/*.mjs", "page/*.html", "page/*.css", "page/*.js", "README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md", "docs/VALIDATION.md", "docs/GUIDE.md", "docs/images/*.png"],
   "keywords": ["opencode", "opencode-plugin", "magpie-plugin", "zicc", "auth", "provider"],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dreamees/magpie-zapi-plugin.git"
+  },
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node --test tests/connector.test.mjs tests/login.test.mjs",
