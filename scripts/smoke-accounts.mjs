@@ -13,7 +13,8 @@ const defaultWindows = join(process.env.LOCALAPPDATA || "", "Programs", "magpie"
 const executable = process.env.MAGPIE_BIN || (process.platform === "win32" && existsSync(defaultWindows) ? defaultWindows : "magpie");
 const sandbox = await mkdtemp(join(tmpdir(), "zapi-accounts-smoke-"));
 const config = join(sandbox, "magpie"), fixture = join(sandbox, "fixture");
-const env = { ...process.env, XDG_CONFIG_HOME: sandbox };
+const env = { ...process.env, XDG_CONFIG_HOME: sandbox, HOME: sandbox, USERPROFILE: sandbox,
+  CODEX_HOME: join(sandbox, ".codex"), CLAUDE_CONFIG_DIR: join(sandbox, ".claude") };
 delete env.MAGPIE_NO_ACCOUNTS;
 let child, control;
 const freePort = () => new Promise((done, fail) => {
@@ -75,7 +76,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   ]))));
   const webPort = await freePort();
   const base = `http://127.0.0.1:${webPort}`;
-  child = spawn(executable, ["web", "--no-open", "--addr", `127.0.0.1:${webPort}`], {
+  child = spawn(executable, ["web", "--gateway", "--no-open", "--addr", `127.0.0.1:${webPort}`], {
     cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   const url = await new Promise((done, fail) => {

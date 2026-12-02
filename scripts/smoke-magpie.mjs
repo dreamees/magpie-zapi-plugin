@@ -10,7 +10,9 @@ const pluginPath = process.argv[2] ? resolve(process.argv[2]) : root;
 const defaultWindows = join(process.env.LOCALAPPDATA || "", "Programs", "magpie", "magpie.com");
 const executable = process.env.MAGPIE_BIN || (process.platform === "win32" && existsSync(defaultWindows) ? defaultWindows : "magpie");
 const sandbox = await mkdtemp(join(tmpdir(), "zapi-magpie-smoke-"));
-const env = { ...process.env, XDG_CONFIG_HOME: sandbox, MAGPIE_NO_ACCOUNTS: "1", MAGPIE_ADDR: "127.0.0.1:3499" };
+const env = { ...process.env, XDG_CONFIG_HOME: sandbox, HOME: sandbox, USERPROFILE: sandbox,
+  CODEX_HOME: join(sandbox, ".codex"), CLAUDE_CONFIG_DIR: join(sandbox, ".claude"),
+  MAGPIE_NO_ACCOUNTS: "1", MAGPIE_ADDR: "127.0.0.1:3499" };
 function run(args) {
   const result = spawnSync(executable, args, { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 90000, maxBuffer: 8 * 1024 * 1024 });
   if (result.error || result.status !== 0) throw new Error(`Magpie ${args[0]} 未完成；请确认已安装 Magpie`);
