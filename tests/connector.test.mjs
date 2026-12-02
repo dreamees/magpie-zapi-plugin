@@ -303,8 +303,11 @@ test("Codex desktop can append the provider once without appending a routing id 
   }));
   const models = buildModels(catalog);
   assert.deepEqual(Object.values(models).map(model => model.name + " · Z-API").sort(), [
-    "GPT Demo · 小0.25x（线路 28） · Z-API", "GPT Demo · 小0.25x（线路 46） · Z-API",
+    "GPT Demo · 小0.25x（A） · Z-API", "GPT Demo · 小0.25x（B） · Z-API",
   ]);
+  catalog[0].group.name = "标准";
+  catalog[1].group.name = "优选";
+  assert.equal(buildModels(catalog)["gpt-demo--g28"].name, "GPT Demo · 小0.25x（标准）");
   const one = buildModels(catalog, { disabledModels: ["g28--gpt-demo"], modelOverrides: { "g46--gpt-demo": { name: "自选" } } });
   assert.deepEqual(Object.keys(one), ["gpt-demo--g46"]);
   assert.equal(one["gpt-demo--g46"].name, "自选 · 小0.25x");
