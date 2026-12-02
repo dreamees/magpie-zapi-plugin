@@ -1,6 +1,6 @@
 {
   "name": "opencode-zicc-auth",
-  "version": "0.6.0-rc.5",
+  "version": "0.6.0-rc.6",
   "description": "Z-API 多账号登录、已有 API 命名与独立启停、模型分类、官网连通性、额度与每日签到，适配 Magpie。",
   "type": "module",
   "main": "./index.mjs",

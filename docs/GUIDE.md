@@ -67,9 +67,8 @@ magpie codex statusline on
 ## 模型与更新
 
 - 名称示例为 `Claude Opus 5.5 · Claude 高智商0.55x · ZAPI`。模型优先显示用户别名，其次使用网站显示名或原始 ID。当前账号下仅一个可用 API 提供该模型时显示其名称，多个 API 共用或名称不可用时显示分组。倍率优先取该账号的网站倍率，网站未提供数值时保留原线路名称。宿主合并多账号同一模型后，标签仅供选择，实际倍率以调用账号为准。
-  对话模型的内部 ID 格式为 `zapi-connect/g<group-id>--<model-id>`。
-  图像和视频菜单把分组编号放在末尾，例如 `gpt-image-2.6-flare--g4`。升级后旧 ID 会短暂保留，便于 Magpie 迁移已保存选择；请求只用当前格式。
-  旧版已保存的模型 ID 保持兼容。
+  对话、图像、视频使用同一种线路 ID，例如 `claude-sonnet-5-5--g38`。Codex 桌面会在显示名末尾加上供应商 `Z-API`。两条线路的模型名、API 名和倍率都相同时，插件在倍率后附上简短的线路号。
+  如果客户端出现 `g34--模型名 · Z-API`，请先到「供应商 → Z-API」重新获取模型。然后查看「模型」区的选择模式。「仅所选」保存的是手动选定的 ID，线路下线后仍可能出现在客户端。需要跟随当前目录时，切到「供应商列表」并保存。命令行等效操作为 `magpie provider models zapi-connect all`，这会替换该供应商的手动选择。希望保留子集时，可记录旧选择，在新目录中勾选需要的线路并保存。
   对话模型按 OpenAI、Claude、Gemini、Grok 等家族连续排列，不再交错；
   同一家族内按系列和版本排列，基础模型、推理档位与同名的不同线路相邻。
   图像和视频仍使用原生的专用模型区。
@@ -215,9 +214,9 @@ API 的模型开关与签到分开：即使某个账号的所有模型 API 都�
 {
   "syncMinutes": 10,
   "disabledGroups": ["12"],
-  "disabledModels": ["g34--example-model"],
+  "disabledModels": ["example-model--g34"],
   "modelOverrides": {
-    "g56--example-model": {
+    "example-model--g56": {
       "name": "我的显示名称",
       "protocol": "responses",
       "context": 128000,

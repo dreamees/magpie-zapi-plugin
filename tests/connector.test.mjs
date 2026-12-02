@@ -29,9 +29,9 @@ test("picker uses the unique eligible API label and falls back for shared or sen
   ] };
   await vault.put(ref, data);
   const models = await connector.models(auth);
-  assert.equal(models["claude-only--g34"].name, "Claude Opus 5.5 · Claude 高智商0.55x · ZAPI");
-  assert.equal(models["claude-shared--g34"].name, "claude-shared · 测试 GPT0.55x · ZAPI");
-  assert.equal(models["claude-second--g34"].name, "claude-second · 测试 GPT0.55x · ZAPI");
+  assert.equal(models["claude-only--g34"].name, "Claude Opus 5.5 · Claude 高智商0.55x");
+  assert.equal(models["claude-shared--g34"].name, "claude-shared · 测试 GPT0.55x");
+  assert.equal(models["claude-second--g34"].name, "claude-second · 测试 GPT0.55x");
 });
 
 test("native quota separates absent balance from zero and tolerates invalid reset dates", async () => {
@@ -296,6 +296,39 @@ test("group identity, native APIs and per-model overrides survive duplicate ids"
   assert.equal(models["gpt-test--g34"].rate, 0.1);
   assert.equal(models["gpt-test--g34"].free, undefined);
 });
+test("Codex desktop can append the provider once without appending a routing id to equal labels", () => {
+  const catalog = [28, 46].map(id => ({
+    group: { ...group, id, rate_multiplier: 0.25 },
+    models: [{ id: "gpt-demo", display_name: "GPT Demo", routeName: "小" }],
+  }));
+  const models = buildModels(catalog);
+  assert.deepEqual(Object.values(models).map(model => model.name + " · Z-API").sort(), [
+    "GPT Demo · 小0.25x（线路 28） · Z-API", "GPT Demo · 小0.25x（线路 46） · Z-API",
+  ]);
+  const one = buildModels(catalog, { disabledModels: ["g28--gpt-demo"], modelOverrides: { "g46--gpt-demo": { name: "自选" } } });
+  assert.deepEqual(Object.keys(one), ["gpt-demo--g46"]);
+  assert.equal(one["gpt-demo--g46"].name, "自选 · 小0.25x");
+});
+test("picker opens an old account selection without showing retired or duplicate IDs", async () => {
+  const { connector, vault, ref, auth } = await fixture();
+  await connector.models(auth, {}, { force: true });
+  const data = await vault.get(ref);
+  data.selectedModels = ["g34--gpt-test", "gpt-test--g34", "g34--retired"];
+  await vault.put(ref, data);
+  const hooks = await createPlugin({}, {}, { connector });
+  const method = hooks.auth.methods.find(item => item.label === "按账号快选模型");
+  const picker = await method.authorize({ account: ref });
+  try {
+    const view = await (await fetch(picker.url + "inventory")).json();
+    assert.deepEqual(view.selected, ["gpt-test--g34"]);
+    assert.deepEqual(view.models.map(model => model.id), view.selected);
+    const response = await fetch(picker.url + "selection", { method: "POST", headers: {
+      origin: new URL(picker.url).origin, "content-type": "application/json",
+    }, body: JSON.stringify({ selection: view.selected }) });
+    assert.ok((await response.json()).success);
+    assert.deepEqual((await vault.get(ref)).selectedModels, view.selected);
+  } finally { picker.close(); }
+});
 test("media outputs are classified separately and respect model and group filters", () => {
   const catalog = [{ group, models: [{ id: "gpt-test" }, { id: "grok-imagine-video" }] }];
   const models = buildModels(catalog);
@@ -320,10 +353,10 @@ test("model names start with the exact model id or user alias and keep the line 
   ] }];
   const models = buildModels(catalog, { modelOverrides: { "gpt-test--g34": { name: "自定义名称" } } });
   assert.equal(Object.keys(models).length, 4);
-  assert.equal(models["gpt-test--g34"].name, "自定义名称 · 测试 GPT0.1x · ZAPI");
-  assert.equal(models["claude-test--g34"].name, "claude-test · 测试 GPT0.1x · ZAPI");
-  assert.equal(models["gpt-image-test--g34"].name, "gpt-image-test · 测试 GPT0.1x · ZAPI");
-  assert.equal(models["grok-imagine-video--g34"].name, "grok-imagine-video · 测试 GPT0.1x · ZAPI");
+  assert.equal(models["gpt-test--g34"].name, "自定义名称 · 测试 GPT0.1x");
+  assert.equal(models["claude-test--g34"].name, "claude-test · 测试 GPT0.1x");
+  assert.equal(models["gpt-image-test--g34"].name, "gpt-image-test · 测试 GPT0.1x");
+  assert.equal(models["grok-imagine-video--g34"].name, "grok-imagine-video · 测试 GPT0.1x");
   assert.equal(models["gpt-image-test--g34"].capabilities.output.text, false);
   assert.equal(category("text-embedding-3-large"), "向量");
   assert.equal(category({ id: "unknown-generator", type: "image" }), "图像");

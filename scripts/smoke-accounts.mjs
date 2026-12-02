@@ -103,7 +103,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.equal(provider.account.logins.length, 2);
   for (const id of ["gpt-only-a--g901", "gpt-only-b--g901", "gpt-shared--g901"])
     assert.ok(provider.models.some(model => model.id === id), "第二账号独有模型未进入并集");
-  assert.ok(provider.models.every(model => model.name === model.id.replace(/--g901$/g, "") + " · 同名 API0.55x · ZAPI"));
+  assert.ok(provider.models.every(model => model.name === model.id.replace(/--g901$/g, "") + " · 同名 API0.55x"));
   assert.deepEqual(provider.drawIds.sort(), ["gpt-image-fixture--g901"]);
   assert.deepEqual(provider.filmIds.sort(), ["grok-imagine-video-fixture--g901"]);
   const quotaRefresh = await fetch(base + "/api/usage/quotas/refresh?provider=zapi-connect", { method: "POST", headers, body: "{}" });
