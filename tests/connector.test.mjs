@@ -208,6 +208,7 @@ test("new accounts cannot displace disabled API shortcuts and lose their prefere
   const options = {};
   const firstKeys = Array.from({ length: 8 }, (_, i) => ({ ...key, id: i + 1, name: `原有 API ${i + 1}` }));
   const { connector, vault, ref, auth } = await fixture({ options, client: {
+    me: async token => token === "fake-access" ? seed().user : { id: 456, email: "other@example.invalid", balance: 9 },
     keys: async token => token === "fake-access" ? firstKeys : [{ ...key, name: "新增账号同号 API" }],
   } });
   await connector.models(auth, {}, { force: true });
@@ -475,8 +476,9 @@ test("all key pages are retrieved and no partial list is returned", async () => 
 });
 test("socket failures retry only directory reads, never sign-in or check-in submissions", async () => {
   let calls = 0;
+  const modes = [];
   const client = new ZapiClient({ fetchImpl: async (_url, init) => {
-    assert.equal(init.keepalive, false);
+    modes.push(init.keepalive);
     calls++;
     if (calls === 1) throw new TypeError("synthetic socket reset");
     return Response.json({ code: 0, data: { site_name: "Synthetic site" } });
@@ -489,6 +491,21 @@ test("socket failures retry only directory reads, never sign-in or check-in subm
   calls = 0;
   await assert.rejects(client.claim("synthetic"));
   assert.equal(calls, 1);
+  assert.deepEqual(modes, [true, false, false, false]);
+});
+test("Responses reuses connections without replaying a failed inference or forwarding hop headers", async () => {
+  const seen = [];
+  const { connector, auth } = await fixture({ client: { fetch: async (url, init) => {
+    seen.push([new URL(url).pathname, init.keepalive, init.headers.has("connection")]);
+    throw new TypeError("synthetic socket reset");
+  } } });
+  for (const route of ["responses", "messages"]) {
+    await assert.rejects(connector.forward(auth, `${SITE}/v1/${route}`, {
+      method: "POST", body: JSON.stringify({ model: "gpt-test--g34", stream: true }),
+      headers: { connection: "close" },
+    }), /synthetic socket reset/);
+  }
+  assert.deepEqual(seen, [["/v1/responses", true, false], ["/v1/messages", false, false]]);
 });
 test("concurrent refresh and sync calls perform one refresh each", async () => {
   let refreshes = 0;
@@ -1037,4 +1054,218 @@ test("credential roundtrip uses actual Windows DPAPI and contains no plaintext",
     assert.ok(!relative.startsWith("..") && !path.isAbsolute(relative) && path.basename(directory).startsWith("zapi-vault-test-"));
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+// Codex integration uses real model ids but never customer credentials.
+const astraId = "gpt-6.3-astra--g48";
+function astraModels(source = {}, policy = {}, options = {}) {
+  return buildModels([{ group: { ...group, id: 48, rate_multiplier: 0.08, ...policy },
+    models: [{ id: "gpt-6.3-astra", ...source }] }], options);
+}
+test("Codex portable profile publishes Responses, 872K and Ultra on the verified Astra route", () => {
+  const m = astraModels()[astraId];
+  assert.equal(m.api.npm, "@ai-sdk/openai");
+  assert.equal(m.limit.context, 872000);
+  assert.equal(m.rate, 0.08);
+  assert.deepEqual(Object.keys(m.variants), ["low","medium","high","xhigh","max","ultra"]);
+  assert.match(m.tag, /872K/);
+  assert.equal(astraModels({}, {}, { disabledGroups: [48] })[astraId], undefined);
+  for (const [id, raw] of [[28,"gpt-6.3-astra"],[46,"gpt-6.3-astra"],[48,"gpt-6.3-astra-mini"],[48,"gpt-6.2-sol"]]) {
+    const m = Object.values(buildModels([{ group: { ...group, id }, models: [raw] }]))[0];
+    assert.equal(m.limit.context, 128000);
+    assert.ok(!m.variants.ultra);
+  }
+});
+test("Codex profile honours smaller windows, server effort caps, explicit overrides and no reasoning", () => {
+  const lower = astraModels({ context_window: 64000, max_output_tokens: 4096 }, { max_reasoning_effort: "high" })[astraId];
+  assert.deepEqual(lower.limit, { context: 64000, output: 4096 });
+  assert.deepEqual(Object.keys(lower.variants), ["low","medium","high"]);
+  const native = astraModels({ max_context_window: 600000, supported_reasoning_levels: [{effort:"low"},{effort:"xhigh"}] })[astraId];
+  assert.equal(native.limit.context, 600000);
+  assert.deepEqual(Object.keys(native.variants), ["low","xhigh"]);
+  const m = astraModels({}, {}, { modelOverrides: { [astraId]: { context: 210000, efforts: ["high","max"] } } })[astraId];
+  assert.equal(m.limit.context, 210000);
+  assert.deepEqual(Object.keys(m.variants), ["high","max"]);
+  assert.equal(astraModels({ reasoning: false })[astraId].variants, undefined);
+  assert.ok(!astraModels({}, { reasoning_effort_mappings: [{ from:"max", to:"high" }] })[astraId].variants.ultra);
+  assert.equal(astraModels({}, { platform: "anthropic" })[astraId].limit.context, 128000);
+});
+async function astraFixture(fetch) {
+  const f = await fixture({client: { fetch }});
+  const data = seed(), gp = { ...group, id: 48, allow_messages_dispatch: false };
+  data.keys[0] = { ...key, group: gp, group_id: 48 };
+  data.catalog = [{ group: gp, models: [{ id:"gpt-6.3-astra" }] }];
+  await f.vault.put(f.ref, data);
+  return f;
+}
+test("Codex Responses preserves tools, previous response, cache and streams while translating Ultra once", async () => {
+  const calls = [];
+  const f = await astraFixture(async (url, init) => {
+    calls.push([url, JSON.parse(init.body)]);
+    return new Response("data: [DONE]\n\n");
+  });
+  const input = { model: astraId, input: [{ type: "function_call_output", call_id: "c", output: "ok" }],
+    stream: true, store: false, reasoning: { effort: "ultra", summary: "auto" },
+    previous_response_id: "prev", prompt_cache_key: "key1", parallel_tool_calls: true, tools: [{type:"function",name:"t"}] };
+  const response = await f.connector.forward(f.auth, SITE+"/v1/responses", {body: JSON.stringify(input)});
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "data: [DONE]\n\n");
+  assert.deepEqual(calls, [[SITE+"/v1/responses", { ...input, model: "gpt-6.3-astra", reasoning: { ...input.reasoning, effort: "max" } }]]);
+});
+test("blocked Messages dispatch tells a Codex user which endpoint to use without billing", async () => {
+  let n = 0;
+  const f = await astraFixture(async () => { n++; return new Response("", {status:403}); });
+  const r = await f.connector.forward(f.auth, SITE+"/v1/messages", {body:JSON.stringify({model:astraId})});
+  assert.equal(r.status, 403);
+  assert.equal(n, 0);
+  assert.match((await r.json()).error.message, /responses/i);
+});
+test("a cancelled inference cannot fall back to a cached key and submit a paid request", async () => {
+  let calls = 0;
+  const f = await astraFixture(async () => { calls++; return new Response("unexpected"); });
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(f.connector.forward(f.auth,SITE+"/v1/responses", {signal:controller.signal,body:JSON.stringify({model:astraId})}), {name:"AbortError"});
+  assert.equal(calls,0);
+});
+test("Codex quick path avoids an inventory lock on every Responses step but sees local API changes", async () => {
+  const f = await astraFixture(async () => new Response("ok"));
+  const locked = f.vault.withLock.bind(f.vault);
+  let n=0;
+  f.vault.withLock=(...args)=>{n++;return locked(...args)};
+  const run=()=>f.connector.forward(f.auth,SITE+"/v1/responses",{body:JSON.stringify({model:astraId})});
+  assert.equal((await run()).status,200);
+  const initial=n;
+  assert.equal((await run()).status,200);
+  assert.equal(n,initial);
+  await f.connector.setKeyDisabled(f.ref,1,true);
+  assert.equal((await run()).status,403);
+});
+test("sensitive API labels and raw keys do not appear in native switch names",async()=>{
+  const f=await fixture();
+  const d=seed();d.keys[0].name=d.keys[0].key;await f.vault.put(f.ref,d);
+  await f.connector.models(f.auth);
+  assert.ok(!JSON.stringify(f.connector.keyControls()).includes(key.key));
+});
+
+// The host's window command replaces a map, so it must yield to existing user choices.
+test("Codex auto setup is scoped to a new eligible window and never replaces user policy", async () => {
+  const { needsCodexWindow } = await import("../lib/codex.mjs");
+  const eligible = astraModels();
+  assert.equal(needsCodexWindow(eligible, {}), true);
+  for (const settings of [
+    { agentContexts:{codex:{"other/model":500000}} },
+    { agentCompacts:{codex:{at:200000}} }, { compactAt:150000 }, { fullContext:true },
+    { modelEffortOverrides: { ["zapi-connect/"+astraId]:["high"] } },
+    { modelAPIs: { ["zapi-connect/"+astraId]:"chat" } },
+    { contextCap:500000 },
+  ]) assert.equal(needsCodexWindow(eligible,settings),false);
+  assert.equal(needsCodexWindow(eligible,{agentContexts:{claude:{"*":512000}}}),true);
+  assert.equal(needsCodexWindow(astraModels({context_window:200000}),{}),false);
+  assert.equal(needsCodexWindow(astraModels({}, {max_reasoning_effort:"high"}),{}),false);
+  assert.equal(needsCodexWindow({},{}),false);
+  assert.equal(needsCodexWindow({...eligible,[Symbol.for("magpie.fellBack")]:true},{}),false);
+});
+test("normal discovery outside a Magpie host never invokes a configurator",async()=>{
+  const { ensureCodexWindow }=await import("../lib/codex.mjs");
+  assert.equal(await ensureCodexWindow({project:{id:"test"}},astraModels()),"skipped");
+});
+
+test("Codex limits never exceed a smaller relay limit, including with a local override", () => {
+  const model = astraModels({ context_window: 64000, limit: { context: 32000, output: 4096 },
+    supported_reasoning_levels: ["low", "high"] }, {},
+    { modelOverrides: { [astraId]: { context: 872000, output: 20000, efforts: ["high", "max", "ultra"] } } })[astraId];
+  assert.deepEqual(model.limit, { context: 32000, output: 4096 });
+  assert.deepEqual(Object.keys(model.variants), ["high"]);
+  assert.equal(astraModels({ max_context_window: 4096 })[astraId].limit.context, 4096);
+  assert.equal(astraModels({ supports_reasoning_effort: false })[astraId].variants, undefined);
+});
+test("Codex setup defers to an existing provider window, including a wildcard", async () => {
+  const { needsCodexWindow } = await import("../lib/codex.mjs");
+  for (const scope of [astraId, "*"]) {
+    const providers = { providers: [{ id: "zapi-connect", contexts: { [scope]: 128000 } }] };
+    assert.equal(needsCodexWindow(astraModels(), {}, providers), false);
+  }
+});
+test("Codex rejects account permission and identity failures even with a cached key", async () => {
+  for (const scenario of ["forbidden", "mismatch"]) {
+    let calls = 0;
+    const f = await fixture({ client: {
+      me: async () => {
+        if (scenario === "forbidden") throw new SiteError("forbidden", 403);
+        return { id: 999 };
+      },
+      fetch: async () => { calls++; return new Response("unexpected"); },
+    } });
+    await f.vault.put(f.ref, { ...seed(), syncAt: 0 });
+    const r = await f.connector.forward(f.auth, SITE + "/v1/responses", { body: JSON.stringify({ model: "gpt-test--g34" }) });
+    assert.equal(r.status, 403);
+    assert.equal(calls, 0);
+    await assert.rejects(f.connector.models(f.auth), e => e.status === 403);
+  }
+});
+test("directory outage never transfers a revoked key's model list to a replacement key", async () => {
+  const f = await fixture({ client: {
+    keys: async () => [{ ...key, id: 987, key: "replacement" }],
+    models: async () => { throw new SiteError("outage", 503); },
+  } });
+  const data = seed();
+  data.keyCatalogs = [{ keyId: 1, groupId: 34, models: data.catalog[0].models }];
+  await f.vault.put(f.ref, data);
+  assert.deepEqual(await f.connector.models(f.auth, {}, { force: true }), {});
+});
+test("sensitive API comments cannot expose a custom key through a model name", async () => {
+  const f = await fixture();
+  const d = seed();
+  Object.assign(d.keys[0], { key: "custom-secret-09", name: "comment custom-secret-09" });
+  await f.vault.put(f.ref, d);
+  assert.ok(!JSON.stringify(await f.connector.models(f.auth)).includes("custom-secret-09"));
+});
+test("Codex large tool result and SSE output pass through without truncation or replay", async () => {
+  const output = "长内容\n".repeat(250000) + "END";
+  let calls = 0;
+  const sse = "event: response.completed\ndata: {\"ok\":true}\n\n";
+  const f = await astraFixture(async (_, init) => {
+    calls++;
+    assert.equal(JSON.parse(init.body).input[0].output, output);
+    return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+  });
+  const body = JSON.stringify({ model: astraId, input: [{ type: "function_call_output", output }], stream: true });
+  const response = await f.connector.forward(f.auth, SITE + "/v1/responses", { body });
+  assert.equal(await response.text(), sse);
+  assert.equal(calls, 1);
+});
+
+test("Responses strips unrelated account headers and preserves protocol options", async () => {
+  const f = await astraFixture(async (_, { headers }) => {
+    for (const name of ["chatgpt-account-id", "openai-organization", "openai-project", "x-forwarded-for"])
+      assert.ok(!headers.has(name));
+    assert.equal(headers.get("openai-beta"), "responses=fixture");
+    return new Response("ok");
+  });
+  await f.connector.forward(f.auth, SITE + "/v1/responses", {
+    headers: { "ChatGPT-Account-ID": "test", "OpenAI-Organization": "test", "OpenAI-Project": "test",
+      "X-Forwarded-For": "test", "OpenAI-Beta": "responses=fixture" },
+    body: JSON.stringify({ model: astraId }),
+  });
+});
+test("repeated Codex tool turns build capabilities only for the requested model and its competing routes", async () => {
+  const f = await fixture({ client: { fetch: async () => new Response("ok") } });
+  const data = seed();
+  let reads = 0;
+  data.catalog[0].models.push({ id: "unrelated", get display_name() { reads++; return "unrelated"; } });
+  f.connector.sync = async () => data;
+  const response = await f.connector.forward(f.auth, SITE + "/v1/responses", { body: '{"model":"gpt-test--g34"}' });
+  assert.equal(response.status, 200);
+  assert.equal(reads, 0);
+});
+test("a stale Astra inventory cannot trigger a persistent window change", async () => {
+  const { needsCodexWindow } = await import("../lib/codex.mjs");
+  const f = await astraFixture(async () => new Response("ok"));
+  const data = await f.vault.get(f.ref);
+  data.catalog[0].stale = true;
+  await f.vault.put(f.ref, data);
+  const models = await f.connector.models(f.auth);
+  assert.ok(models[astraId]);
+  assert.equal(needsCodexWindow(models, {}), false);
 });

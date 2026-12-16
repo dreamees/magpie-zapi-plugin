@@ -1,5 +1,6 @@
+import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute } from "node:path";
@@ -9,6 +10,7 @@ import { createServer } from "node:net";
 import { MemoryVault } from "../lib/vault.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const pluginRoot = process.argv[2] && !process.argv[2].startsWith("--") ? resolve(process.argv[2]) : root;
 const defaultWindows = join(process.env.LOCALAPPDATA || "", "Programs", "magpie", "magpie.com");
 const executable = process.env.MAGPIE_BIN || (process.platform === "win32" && existsSync(defaultWindows) ? defaultWindows : "magpie");
 const sandbox = await mkdtemp(join(tmpdir(), "zapi-accounts-smoke-"));
@@ -16,6 +18,7 @@ const config = join(sandbox, "magpie"), fixture = join(sandbox, "fixture");
 const env = { ...process.env, XDG_CONFIG_HOME: sandbox, HOME: sandbox, USERPROFILE: sandbox,
   CODEX_HOME: join(sandbox, ".codex"), CLAUDE_CONFIG_DIR: join(sandbox, ".claude") };
 delete env.MAGPIE_NO_ACCOUNTS;
+const existing = process.argv.includes("--existing");
 let child, control;
 const freePort = () => new Promise((done, fail) => {
   const server = createServer();
@@ -25,6 +28,41 @@ const freePort = () => new Promise((done, fail) => {
     server.close(error => error ? fail(error) : done(port));
   });
 });
+// Optional real Codex read-only check. Do not create a turn or send a prompt.
+async function verifyCodex(env, slug) {
+  if (!process.env.CODEX_BIN) return false;
+  const codex = spawn(process.env.CODEX_BIN, ["app-server"], {
+    cwd: sandbox, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const finished = new Promise(resolve => codex.once("close", resolve));
+  const lines = createInterface({ input: codex.stdout });
+  const timer = setTimeout(() => codex.kill(), 25000);
+  try {
+    const send = (id, method, params) => codex.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    send(1, "initialize", { clientInfo: { name: "zapi-test", title: "Z-API test", version: "1.0.0" },
+      capabilities: { experimentalApi: true } });
+    for await (const line of lines) {
+      const packet = JSON.parse(line);
+      if (packet.id === 1) {
+        assert.ok(packet.result, "Codex 初始化失败");
+        send(undefined, "initialized");
+        send(2, "model/list", { limit: 100, includeHidden: false });
+      } else if (packet.id === 2) {
+        const item = packet.result?.data?.find(x => x.id === slug || x.model === slug);
+        assert.ok(item?.supportedReasoningEfforts?.some(x => x.reasoningEffort === "ultra"), "Codex 未列出 Ultra");
+        return true;
+      }
+    }
+    throw new Error("Codex 未返回目录");
+  } finally {
+    lines.close();
+    codex.stdin.end();
+    const stop = setTimeout(() => codex.kill(), 4000);
+    await finished;
+    clearTimeout(timer);
+    clearTimeout(stop);
+  }
+}
 function run(args) {
   const result = spawnSync(executable, args, { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 60000 });
   if (result.error || result.status !== 0) throw new Error("隔离 Magpie 命令未完成");
@@ -36,14 +74,14 @@ try {
   await mkdir(fixture);
   await writeFile(join(fixture, "package.json"), JSON.stringify({ name: "synthetic-zapi-accounts", version: "0.0.0", type: "module", main: "index.mjs" }));
   await writeFile(join(fixture, "index.mjs"), `
-import { createPlugin } from ${JSON.stringify(pathToFileURL(join(root, "lib/plugin.mjs")).href)};
-import { MemoryVault } from ${JSON.stringify(pathToFileURL(join(root, "lib/vault.mjs")).href)};
-const group = { id: 901, name: "Synthetic group", platform: "openai", status: "active", rate_multiplier: 0.55 };
+import { createPlugin } from ${JSON.stringify(pathToFileURL(join(pluginRoot, "lib/plugin.mjs")).href)};
+import { MemoryVault } from ${JSON.stringify(pathToFileURL(join(pluginRoot, "lib/vault.mjs")).href)};
+const group = { id: 48, name: "Synthetic group", platform: "openai", status: "active", rate_multiplier: 0.55 };
 export default { id: "synthetic-zapi-accounts", server: async (input, options) => {
   const vault = new MemoryVault(), users = [1001, 1002].map((id, index) => ({
     user: { id, email: index ? "second@example.invalid" : "first@example.invalid", balance: index ? 7 : 12 },
     access: "synthetic-access-" + id, refresh: "synthetic-refresh-" + id, expires: Date.now() + 3600000,
-    keys: [{ id, name: "同名 API", group_id: 901, group, key: "synthetic-model-key-" + id, status: "active", quota: 0 }],
+    keys: [{ id, name: "同名 API", group_id: 48, group, key: "synthetic-model-key-" + id, status: "active", quota: 0 }],
   }));
   for (const data of users) await vault.put(vault.ref(data.user.id), data);
   const client = {
@@ -55,11 +93,17 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
       primary_status: "operational", primary_latency_ms: 1234, availability_7d: 99.5,
       last_checked_at: new Date().toISOString() }] }),
     models: async key => [{ id: key.id === 1001 ? "gpt-only-a" : "gpt-only-b" }, { id: "gpt-shared" }, { id: "claude-fixture" },
-      ...(key.id === 1001 ? [{ id: "gpt-image-fixture" }, { id: "grok-imagine-video-fixture" }] : [])],
+      ...(key.id === 1001 ? [{ id: "gpt-6.3-astra" }, { id: "gpt-image-fixture" }, { id: "grok-imagine-video-fixture" }] : [])],
     checkinStatus: async token => ({ enabled: true, eligible: true,
       claimed_today: checked.has(token), today_reward: 0.1 }),
     claim: async token => { checked.add(token); return { reward: 0.1 }; },
-    fetch: async () => { throw new Error("This inventory fixture never performs generation"); },
+    fetch: async (url, init) => {
+      const b = JSON.parse(init.body);
+      const ok = new URL(url).pathname === "/v1/responses" && b.model === "gpt-6.3-astra"
+        && b.reasoning?.effort === "max" && init.headers.get("authorization") === "Bearer synthetic-model-key-1001";
+      return Response.json({ id: "resp_test", object: "response", status: "completed", model: b.model,
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: ok ? "ZAPI_FIXTURE_OK" : "FAIL" }] }] });
+    },
   };
   const checked = new Set();
   return createPlugin(input, options, { vault, client });
@@ -67,6 +111,12 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
 `);
   run(["plugin", "add", fixture]);
   await mkdir(config, { recursive: true });
+  if (existing) {
+    const settings = join(config, "settings.json");
+    const base = existsSync(settings) ? JSON.parse(await readFile(settings, "utf8")) : {};
+    await writeFile(settings, JSON.stringify({ ...base, codexAgentsV1: true,
+      agentContexts: { codex: { "zapi-connect/gpt-shared--g48": 96000 } } }));
+  }
   const refs = new MemoryVault();
   await writeFile(join(config, "plugin-auth.json"), JSON.stringify(Object.fromEntries([1001, 1002].map((id, index) => [
     index ? "zapi-connect#synthetic" : "zapi-connect",
@@ -96,17 +146,73 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   await signIn.body?.cancel();
   const headers = { cookie, origin: base, "content-type": "application/json" };
   control = { base, headers };
+  // The local web listener can be ready before the plugin host has
+  // published its accounts. Wait on read-only inventory, not a POST retry.
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const inventory = await fetch(base + "/api/providers", { headers, signal: AbortSignal.timeout(10000) });
+    assert.ok(inventory.ok, `隔离供应商读取失败 HTTP ${inventory.status}`);
+    const { providers } = await inventory.json();
+    if (providers.some(p => p.id === "zapi-connect" && p.account?.logins?.length === 2)) break;
+    assert.ok(Date.now() < deadline, "隔离供应商两个测试账号未就绪");
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
   const refresh = await fetch(base + "/api/provider/models", { method: "POST", headers, body: JSON.stringify({ id: "zapi-connect" }) });
   assert.ok(refresh.ok, "隔离供应商刷新失败");
   await refresh.body?.cancel();
   const providers = await (await fetch(base + "/api/providers", { headers })).json();
   const provider = providers.providers.find(item => item.id === "zapi-connect");
   assert.equal(provider.account.logins.length, 2);
-  for (const id of ["gpt-only-a--g901", "gpt-only-b--g901", "gpt-shared--g901"])
+  for (const id of ["gpt-only-a--g48", "gpt-only-b--g48", "gpt-shared--g48"])
     assert.ok(provider.models.some(model => model.id === id), "第二账号独有模型未进入并集");
-  assert.ok(provider.models.every(model => model.name === model.id.replace(/--g901$/g, "") + " · 同名 API0.55x"));
-  assert.deepEqual(provider.drawIds.sort(), ["gpt-image-fixture--g901"]);
-  assert.deepEqual(provider.filmIds.sort(), ["grok-imagine-video-fixture--g901"]);
+  assert.ok(provider.models.every(model => model.name === model.id.replace(/--g48$/g, "") + " · 同名 API0.55x"));
+  assert.deepEqual(provider.drawIds.sort(), ["gpt-image-fixture--g48"]);
+  assert.deepEqual(provider.filmIds.sort(), ["grok-imagine-video-fixture--g48"]);
+  // Fresh profile: only the normal model selection. No manual group or window setting.
+  await mkdir(env.CODEX_HOME, { recursive: true });
+  await writeFile(join(env.CODEX_HOME, "config.toml"), 'model = "gpt-6.3-astra"\n');
+  const slug = "zapi-connect/gpt-6.3-astra--g48";
+  run(["codex", slug]);
+  const codexFile = (await readdir(env.CODEX_HOME)).find(x => /^magpie-(?:desktop-)?models\.json$/.test(x));
+  assert.ok(codexFile, "缺少 Codex 模型目录");
+  const catalog = JSON.parse(await readFile(join(env.CODEX_HOME, codexFile), "utf8")).models;
+  const route = catalog.find(m => m.slug === slug);
+  assert.ok(route && route.visibility !== "hide");
+  assert.equal(route.context_window, 872000);
+  assert.equal(route.multi_agent_version, "v2");
+  assert.ok(route.supported_reasoning_levels.some(x => x.effort === "ultra"));
+  assert.ok(route.supported_reasoning_levels.some(x => x.effort === "max"));
+  if (!existing) assert.ok(!route.auto_compact_token_limit || route.auto_compact_token_limit >= 784800,
+    "宿主仍在 272K 提前压缩，检查 Codex 模型窗口初始化");
+  assert.equal(catalog.find(m => m.slug.endsWith("gpt-shared--g48")).context_window, existing ? 96000 : 128000);
+  const conf = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
+  assert.deepEqual(conf.agentContexts?.codex, existing ? { "zapi-connect/gpt-shared--g48": 96000 } : { [slug]: 872000 });
+  assert.equal(Boolean(conf.codexAgentsV1), existing);
+  assert.equal(existsSync(join(config, "zapi-connector", "codex-48-window-v1.json")), !existing);
+  // Upgrade from an older manual Max override. Only exercise the local CLI
+  // in this temporary profile. The plugin itself must never clear overrides.
+  if (existing) {
+    run(["model", "spec", slug, "--reasoning-override", "low,medium,high,xhigh,max"]);
+    const manual = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
+    assert.equal(manual.modelEffortOverrides?.[slug]?.at(-1), "max");
+    run(["model", "spec", slug, "--reasoning-override", "auto"]);
+    const restored = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
+    assert.ok(!restored.modelEffortOverrides?.[slug]);
+    assert.deepEqual(restored.agentContexts, conf.agentContexts);
+    run(["codex", slug]);
+  }
+  const codexRead = await verifyCodex(env, slug);
+  const generated = await readFile(join(env.CODEX_HOME, "config.toml"), "utf8");
+  const gateway = /^base_url\s*=\s*"([^"]+)"/m.exec(generated)?.[1];
+  const token = /^experimental_bearer_token\s*=\s*"([^"]+)"/m.exec(generated)?.[1];
+  assert.ok(gateway && new URL(gateway).origin === "http://" + env.MAGPIE_ADDR, "非测试网关");
+  const result = await fetch(gateway.replace(/\/$/, "") + "/responses", {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+    headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
+    body: JSON.stringify({ model: slug, input: "synthetic", store: false, reasoning: { effort: "max" } }),
+  });
+  assert.equal(result.status, 200, "模拟网关请求失败");
+  assert.match(await result.text(), /ZAPI_FIXTURE_OK/);
   const quotaRefresh = await fetch(base + "/api/usage/quotas/refresh?provider=zapi-connect", { method: "POST", headers, body: "{}" });
   assert.ok(quotaRefresh.ok, "隔离账号监测卡片刷新失败");
   await quotaRefresh.body?.cancel();
@@ -130,9 +236,9 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   };
   const disabled = await setOption(firstKey, true);
   assert.equal(disabled.account.logins.length, 2);
-  assert.ok(!disabled.models.some(model => model.id === "gpt-only-a--g901"));
-  assert.ok(disabled.models.some(model => model.id === "gpt-only-b--g901"));
-  assert.ok(disabled.models.some(model => model.id === "gpt-shared--g901"));
+  assert.ok(!disabled.models.some(model => model.id === "gpt-only-a--g48"));
+  assert.ok(disabled.models.some(model => model.id === "gpt-only-b--g48"));
+  assert.ok(disabled.models.some(model => model.id === "gpt-shared--g48"));
   const noApis = await setOption(secondKey, true);
   assert.equal(noApis.models.length, 0, "两个账号的 API 全关后不能留下虚假可用模型");
   const checkin = await fetch(base + "/api/usage/plugin-checkin", {
@@ -154,8 +260,9 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.ok(filtered.ok, "原生分类目录刷新失败");
   await filtered.body?.cancel();
   const focused = (await (await fetch(base + "/api/providers", { headers })).json()).providers.find(item => item.id === "zapi-connect");
-  assert.deepEqual(focused.models.map(model => model.id), ["claude-fixture--g901"]);
+  assert.deepEqual(focused.models.map(model => model.id), ["claude-fixture--g48"]);
   console.log(JSON.stringify({
+    existingCustomWindow: existing, codexAppServer: codexRead, syntheticGatewayVerified: true, codexUltra: true, codexV2: true, codexWindow: route.context_window, compactLimit: route.auto_compact_token_limit ?? null,
     isolated: true, syntheticAccounts: 2, nativeAccountCards: 2, accountModelUnionVerified: true,
     modelFirstNamesVerified: true, nativeCategoryFilterVerified: true, nativeHealthCardsVerified: true,
     namedApiOwnershipVerified: true, nativeApiSwitchesVerified: true, allApisOffVerified: true,

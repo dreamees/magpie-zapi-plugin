@@ -21,7 +21,7 @@
 magpie plugin add .
 ```
 
-也可以从 Releases 下载 `.tgz` 并解压，在 Magpie「插件 → 添加插件」选择含有 `package.json` 的 `package` 文件夹。[下载安装包](https://github.com/dreamees/magpie-zapi-plugin/releases)
+也可以从 Releases 下载 `.tgz` 或 `.zip` 并解压，在 Magpie「插件 → 添加插件」选择含有 `package.json` 的 `package` 文件夹。[下载安装包](https://github.com/dreamees/magpie-zapi-plugin/releases)
 
 1. 在插件或供应商中找到 **Z-API**，点击登录。
 2. 新用户可先选「立即注册」，浏览器会打开注册链接；已有账号可跳过。
@@ -52,6 +52,28 @@ API Key 位于本机凭据区。Windows 使用当前用户的 DPAPI 加密。
 范围；调用时只选择提供该模型的有效 Key。失效、过期或预算用尽的 Key
 会被排除。网站登录令牌用于账号管理接口，和模型 API Key 是两类凭据。
 Magpie 中的 `local-vault:…` 只是本机加密凭据的引用，也不是新建的网站 Key。
+
+## Codex 的 Ultra 和 872K
+
+1. 安装插件并登录自己的 Z-API 账号。确认账号已开通第 48 组且有可用的 Key，模型快选和分类没有隐藏它。
+2. 在 Magpie 的 Codex 模型列表选择 **GPT-6.3 Astra** 对应的第 48 组。可在模型快选页核对 ID `gpt-6.3-astra--g48`。API 备注和倍率随账号变化，插件不会自动改选其他分组。
+3. 在 Codex 新会话中选择 **Ultra**。首次安装通常无需设置协议、窗口、压缩或创建路由组。已打开的旧会话可能继续使用之前的目录。常规任务可选更低档位来控制成本。
+
+| 看到的情况 | 可以核对的内容 |
+| --- | --- |
+| 只有 Max | 检查是否选对组、Codex 是否支持 Ultra，以及 Magpie 是否有手工推理档位。若是旧版手填的 Max 上限，可只将该线路的推理档位恢复自动，再刷新模型。服务端限制仍然生效。 |
+| 872K 显示成 828400 | 当前 Codex 按 95% 计算有效预算。工具、系统消息和输出预留也会影响剩余可用量。 |
+| 约 272K 就压缩 | 已有自定义窗口、全局上限或压缩策略会保留。用 `magpie model window codex` 只读核对。若要手工处理，优先在 Magpie 的模型设置中只调整目标模型。 |
+| 403 提到 Messages | 该组使用 OpenAI Responses。检查手工指定的协议，核对账号的 Key 和分组权限。切换推理强度无法开通 Messages。 |
+| 子代理列表不同 | 第三方子代理需要在本机另有可用供应商和权限。插件不导入他人账号，也不改写 Codex 全局子代理开关。 |
+
+### 自动设置的范围与撤销
+
+默认 `autoCodexWindow` 为 `true`。首次成功同步符合条件的模型时，插件核对 Magpie 配置目录，通过宿主命令为 Codex 的 `zapi-connect/gpt-6.3-astra--g48` 记录 872000。仅在 Codex 自定义窗口表为空且未发现相冲突的策略时执行。插件不改写 `config.toml`、不删除 `model_catalog_json`，也不强制选择模型或默认推理强度。
+
+要禁止自动设置，在首次登录前将本插件的高级选项 `autoCodexWindow` 设为 `false`。这会保留目录中的档位和窗口信息。已应用的窗口属于 Magpie，停用插件后仍可能保留。可在 Magpie 的 Codex 窗口设置里只移除这条记录并保留其他项。只读命令 `magpie model window codex` 确认表里**仅有**上述单条设置时，才可使用 `magpie model window codex off` 清空该表。保留本机初始化记录可以避免再次写入。
+
+如果中转商后来调低窗口，刷新后还应核对是否保留了旧窗口。自动初始化只做一次，后续用户修改优先。详见[审查与验证](CODEX-AUDIT.md)。
 
 ## 在 Claude Code 和 Codex CLI 查看余额
 
@@ -98,7 +120,7 @@ magpie codex statusline on
   向量、重排、音频等其余专用接口在账号卡片中标明用途和模型 ID，
   不作为对话模型导入；当前版本尚未提供这些专用接口的完整适配。
   列入图像/视频选择器不代表所有上游线路均已通过收费生成测试。
-- 站点未返回上下文、输出上限或能力时使用保守默认值，可通过高级选项
+- 除上文第 48 组 Astra 预设外，站点未返回能力时使用保守默认值，可通过高级选项
   覆盖。模型出现在目录中不代表每条线路均已实测；倍率不是每百万 token
   的美元单价，插件不会把未知费用记成免费。
 
@@ -213,6 +235,7 @@ API 的模型开关与签到分开：即使某个账号的所有模型 API 都�
 ```json
 {
   "syncMinutes": 10,
+  "autoCodexWindow": true,
   "disabledGroups": ["12"],
   "disabledModels": ["example-model--g34"],
   "modelOverrides": {
@@ -232,6 +255,7 @@ API 的模型开关与签到分开：即使某个账号的所有模型 API 都�
 
 | 设置 | 说明 |
 | --- | --- |
+| `autoCodexWindow` | 首次同步自动设置符合条件的 Astra 线路的 Codex 窗口，默认 true |
 | `syncMinutes` | 目录缓存 1–60 分钟，默认 10 |
 | `disabledGroups` | 隐藏指定分组，并拒绝该分组的直接请求 |
 | `disabledModels` | 隐藏指定内部模型 ID，并拒绝直接请求 |

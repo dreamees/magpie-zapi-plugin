@@ -8,3 +8,20 @@
 | `npm run check:release` | 扫描 Git 文件列表、源码和 npm 发布清单。 |
 
 Claude Code 可运行 `magpie statusline zapi-connect` 核对页脚文本。Codex 可运行 `magpie codex statusline` 检查开关，重新打开 CLI 后用经过 Magpie 的 Z-API 会话核对实际页脚。账户余额来自上次读取的网站数据。官网连通性展示站点样本，实际推理取决于所选账号和线路。
+
+
+## Codex 回归
+
+在装有 Magpie 的机器上运行。使用本地 Bun 时可通过环境变量 `MAGPIE_BUN` 指定绝对路径。将 `CODEX_BIN` 指向本机 Codex CLI 后，脚本还会启动隔离的 `app-server`，检查 `model/list` 能否看到 Ultra。未指定时跳过这一步，输出 `codexAppServer: false`。
+
+```sh
+node scripts/smoke-magpie.mjs <解包后的插件目录>
+node scripts/smoke-accounts.mjs <解包后的插件目录>
+node scripts/smoke-accounts.mjs <解包后的插件目录> --existing
+```
+
+第一次检查插件原生加载。后两次由测试包装器载入安装包中的插件代码，使用合成账号、内存凭据和模拟上游，核对目录、网关转发、账号归属、开关和模型恢复。测试只连接隔离的本机网关，不执行付费生成。宿主可能需要下载自己的运行时。
+
+- 默认配置应出现 `codexWindow: 872000`、`codexUltra: true`、`codexV2: true`，目录中不应存在 272000 的提前压缩限制。
+- `--existing` 验证已有 96000 的其他模型窗口及全局子代理开关保持不变。脚本在临时配置中模拟手工 Max 限制并恢复自动，核对 Codex 重新发现 Ultra。
+- 确认两个账号独立、关闭 API 后相关模型消失、模拟网关收到预期的原始模型和合成 Key。不要在真实用户配置中执行测试用的模型切换。
