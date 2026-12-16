@@ -8,6 +8,10 @@
 
 首次同步会通过本机 Magpie 给这一条 Codex 线路设置窗口。已有自定义窗口或压缩策略时保留原值，可能仍提前压缩。插件不会替你选择付费档位、修改官方订阅或切换其他模型。[使用条件与撤销](docs/GUIDE.md#codex-的-ultra-和-872k) · [兼容性与实测](docs/CODEX-AUDIT.md)
 
+## 在 Codex 中使用 Claude
+
+选择账号可用的 Claude 线路即可。Magpie 将 Codex Responses 转成 Anthropic Messages，插件沿用 Claude 协议并复用连接。模型目录未提供窗口时默认 128K，具体能力与费用取决于中转线路。详见[协议和窗口说明](docs/GUIDE.md#codex-调用-claude)。
+
 ## 核心功能
 
 - **按账号选模型**。按模型名或线路搜索，勾选该账号要用的模型。可以单独停用某个 API，或恢复该账号的全部模型。

@@ -1269,3 +1269,73 @@ test("a stale Astra inventory cannot trigger a persistent window change", async 
   assert.ok(models[astraId]);
   assert.equal(needsCodexWindow(models, {}), false);
 });
+
+const claudeGroup = { ...group, id: 38, platform: "anthropic", allow_messages_dispatch: false };
+const claudeRaw = "claude-fable-5-2";
+const claudeID = claudeRaw + "--g38";
+const claudeModel = (fields = {}, overrides = {}) => buildModels([
+  { group: claudeGroup, models: [{ id: claudeRaw, ...fields }] },
+], { modelOverrides: { [claudeID]: overrides } })[claudeID];
+async function messagesFixture(fetch) {
+  const f = await fixture({ client: { fetch } });
+  const data = seed();
+  data.keys = [{ ...key, group: claudeGroup, group_id: 38 }];
+  data.catalog = [{ group: claudeGroup, models: [{ id: claudeRaw }] }];
+  await f.vault.put(f.ref, data);
+  return f;
+}
+test("Claude Messages keeps a connection, tools, cache breakpoints, beta flags and SSE without replay", async () => {
+  const events = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+  const body = { model: claudeID, max_tokens: 2000, stream: true, output_config: { effort: "high" },
+    system: [{ type: "text", text: "fixture", cache_control: { type: "ephemeral" } }],
+    tools: [{ name: "inspect", input_schema: { type: "object" } }],
+    messages: [{ role: "assistant", content: [{ type: "tool_use", id: "toolu_f", name: "inspect", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_f", content: "ok" }] }] };
+  let calls = 0;
+  const f = await messagesFixture(async (url, init) => {
+    calls++;
+    assert.equal(url, SITE + "/v1/messages");
+    assert.equal(init.keepalive, true);
+    assert.equal(init.headers.get("anthropic-beta"), "fixture");
+    assert.equal(init.headers.get("anthropic-version"), "2023-06-01");
+    assert.equal(init.headers.get("x-api-key"), key.key);
+    assert.equal(init.headers.get("connection"), null);
+    assert.deepEqual(JSON.parse(init.body), { ...body, model: claudeRaw });
+    return new Response(events, { headers: { "content-type": "text/event-stream" } });
+  });
+  const result = await f.connector.forward(f.auth, SITE + "/v1/messages", {
+    headers: { "anthropic-beta": "fixture", connection: "close" }, body: JSON.stringify(body) });
+  assert.equal(await result.text(), events);
+  assert.equal(calls, 1);
+});
+test("Claude does not replay after a connection reset, 429, 502 or a mid-stream failure", async () => {
+  let calls = 0;
+  const f = await messagesFixture(async () => {
+    calls++;
+    if (calls === 1) throw new TypeError("ECONNRESET");
+    if (calls <= 3) return new Response("", { status: calls === 2 ? 429 : 502 });
+    return new Response(new ReadableStream({ start(c) { c.error(new Error("stream reset")); } }));
+  });
+  const run = () => f.connector.forward(f.auth, SITE + "/v1/messages", { body: JSON.stringify({ model: claudeID }) });
+  await assert.rejects(run(), /ECONNRESET/);
+  assert.equal((await run()).status, 429);
+  assert.equal((await run()).status, 502);
+  await assert.rejects((await run()).text(), /stream reset/);
+  assert.equal(calls, 4);
+});
+test("Claude reads native input, output, effort and image capabilities and never assumes a relay grants 1M", () => {
+  const eff = { supported: true, low: { supported: true }, medium: { supported: true },
+    high: { supported: true }, xhigh: { supported: true }, max: { supported: false } };
+  const m = claudeModel({ max_input_tokens: 1000000, max_tokens: 128000,
+    capabilities: { effort: eff, image_input: { supported: false } } });
+  assert.deepEqual(m.limit, { context: 1000000, output: 128000 });
+  assert.deepEqual(Object.keys(m.variants), ["low", "medium", "high", "xhigh"]);
+  assert.equal(m.capabilities.input.image, false);
+  assert.equal(claudeModel({ capabilities: { effort: { supported: false } } }).variants, undefined);
+  assert.deepEqual(claudeModel({ max_input_tokens: 64000, max_tokens: 4096 },
+    { context: 1000000, output: 100000 }).limit, { context: 64000, output: 4096 });
+  assert.deepEqual(claudeModel().limit, { context: 128000, output: 16384 });
+  assert.equal(claudeModel().api.npm, "@ai-sdk/anthropic");
+  assert.ok(!claudeModel().variants.ultra);
+  assert.equal(astraModels({ max_tokens: 1500 })[astraId].limit.output, 16384);
+});

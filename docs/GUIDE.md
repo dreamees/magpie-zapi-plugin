@@ -75,6 +75,14 @@ Magpie 中的 `local-vault:…` 只是本机加密凭据的引用，也不是新
 
 如果中转商后来调低窗口，刷新后还应核对是否保留了旧窗口。自动初始化只做一次，后续用户修改优先。详见[审查与验证](CODEX-AUDIT.md)。
 
+## Codex 调用 Claude
+
+在 Codex 中选择已有的 Claude 线路。Magpie 负责将 Responses 请求和工具调用转换为 Anthropic Messages，插件按所选线路转发，保留 SSE 流、工具结果、缓存控制、Anthropic 版本和测试功能头。无需把 Claude 的原生协议强改为 OpenAI Responses。
+
+插件会读取 [Anthropic 模型目录字段](https://platform.claude.com/docs/en/api/models/list)中的 `max_input_tokens`、`max_tokens`、`capabilities.effort` 和 `capabilities.image_input`。只返回名称的目录沿用 128000 上下文和 16384 最大输出。官方模型标称的窗口和中转商授予的权限可能不同，不能单凭型号或开启了长文本计费就认定可用 1M。
+
+若出现 `ECONNRESET`，先核对网络和代理连接。若返回上游拒绝，检查 Key 所属分组、额度和供应商权限。中途断流时先核对工具是否已经执行和站点用量，避免重复提交。推理档位会影响等待时间，日常任务可从 Medium 开始。
+
 ## 在 Claude Code 和 Codex CLI 查看余额
 
 在 Magpie 的「Agents」页开启对应客户端的状态栏，也可分别运行下面两条命令并重新打开客户端。Codex 需要支持状态栏扩展的 CLI（0.171 起）。已有自定义 Claude Code 状态栏时，可在原脚本中调用 `magpie statusline zapi-connect`。

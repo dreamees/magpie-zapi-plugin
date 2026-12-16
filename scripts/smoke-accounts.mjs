@@ -17,6 +17,10 @@ const sandbox = await mkdtemp(join(tmpdir(), "zapi-accounts-smoke-"));
 const config = join(sandbox, "magpie"), fixture = join(sandbox, "fixture");
 const env = { ...process.env, XDG_CONFIG_HOME: sandbox, HOME: sandbox, USERPROFILE: sandbox,
   CODEX_HOME: join(sandbox, ".codex"), CLAUDE_CONFIG_DIR: join(sandbox, ".claude") };
+// Keep an optional app-server and the test gateway independent of any running desktop.
+for (const name of Object.keys(env)) {
+  if (/^CODEX_/i.test(name) && name !== "CODEX_HOME") delete env[name];
+}
 delete env.MAGPIE_NO_ACCOUNTS;
 const existing = process.argv.includes("--existing");
 let child, control;
@@ -77,28 +81,56 @@ try {
 import { createPlugin } from ${JSON.stringify(pathToFileURL(join(pluginRoot, "lib/plugin.mjs")).href)};
 import { MemoryVault } from ${JSON.stringify(pathToFileURL(join(pluginRoot, "lib/vault.mjs")).href)};
 const group = { id: 48, name: "Synthetic group", platform: "openai", status: "active", rate_multiplier: 0.55 };
+const claudeGroup = { ...group, id: 38, name: "Synthetic Claude group", platform: "anthropic", allow_messages_dispatch: false };
 export default { id: "synthetic-zapi-accounts", server: async (input, options) => {
   const vault = new MemoryVault(), users = [1001, 1002].map((id, index) => ({
     user: { id, email: index ? "second@example.invalid" : "first@example.invalid", balance: index ? 7 : 12 },
     access: "synthetic-access-" + id, refresh: "synthetic-refresh-" + id, expires: Date.now() + 3600000,
     keys: [{ id, name: "同名 API", group_id: 48, group, key: "synthetic-model-key-" + id, status: "active", quota: 0 }],
   }));
+  users[0].keys.push({ id: 1038, name: "同名 API", group_id: 38, group: claudeGroup,
+    key: "synthetic-model-key-1038", status: "active", quota: 0 });
   for (const data of users) await vault.put(vault.ref(data.user.id), data);
   const client = {
     origin: "https://api.zicc.cc",
     me: async token => users.find(data => data.access === token).user,
     keys: async token => users.find(data => data.access === token).keys,
-    groups: async () => [group], rates: async () => ({}), settings: async () => ({}),
+    groups: async () => [group, claudeGroup], rates: async () => ({}), settings: async () => ({}),
     monitors: async () => ({ items: [{ group_name: group.name, primary_model: "gpt-shared",
       primary_status: "operational", primary_latency_ms: 1234, availability_7d: 99.5,
       last_checked_at: new Date().toISOString() }] }),
-    models: async key => [{ id: key.id === 1001 ? "gpt-only-a" : "gpt-only-b" }, { id: "gpt-shared" }, { id: "claude-fixture" },
+    models: async key => key.id === 1038 ? [{ id: "claude-fable-5-2" }] : [{ id: key.id === 1001 ? "gpt-only-a" : "gpt-only-b" }, { id: "gpt-shared" }, { id: "claude-fixture" },
       ...(key.id === 1001 ? [{ id: "gpt-6.3-astra" }, { id: "gpt-image-fixture" }, { id: "grok-imagine-video-fixture" }] : [])],
     checkinStatus: async token => ({ enabled: true, eligible: true,
       claimed_today: checked.has(token), today_reward: 0.1 }),
     claim: async token => { checked.add(token); return { reward: 0.1 }; },
     fetch: async (url, init) => {
       const b = JSON.parse(init.body);
+      if (new URL(url).pathname === "/v1/messages") {
+        const ok = b.model === "claude-fable-5-2" && init.keepalive === true
+          && init.headers.get("x-api-key") === "synthetic-model-key-1038"
+          && b.tools?.some(t => t.name === "inspect" && t.input_schema?.type === "object")
+          && b.messages?.some(m => m.role === "user" && JSON.stringify(m.content).includes("inspect_test"));
+        const used = b.messages?.some(m => Array.isArray(m.content) && m.content.some(p =>
+          p.type === "tool_result" && JSON.stringify(p.content).includes("tool_marker")));
+        // Magpie asks the Messages upstream for SSE even for a non-streaming client.
+        const valid = ok && b.stream && b.output_config?.effort === "high";
+        const block = used ? { type: "text", text: "" }
+          : { type: "tool_use", id: "toolu_fixture", name: valid ? "inspect" : "FAIL", input: {} };
+        const delta = used ? { type: "text_delta", text: valid ? "CLAUDE_ROUNDTRIP_OK" : "FAIL" }
+          : { type: "input_json_delta", partial_json: JSON.stringify({ id: 7 }) };
+        const events = [
+          { type: "message_start", message: { id: used ? "msg_second" : "msg_first", type: "message", role: "assistant",
+            model: b.model, content: [], stop_reason: null, usage: { input_tokens: 8, output_tokens: 0 } } },
+          { type: "content_block_start", index: 0, content_block: block },
+          { type: "content_block_delta", index: 0, delta },
+          { type: "content_block_stop", index: 0 },
+          { type: "message_delta", delta: { stop_reason: used ? "end_turn" : "tool_use" }, usage: { output_tokens: 9 } },
+          { type: "message_stop" },
+        ];
+        const sse = events.map(e => "event: " + e.type + "\\ndata: " + JSON.stringify(e) + "\\n\\n").join("");
+        return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+      }
       const ok = new URL(url).pathname === "/v1/responses" && b.model === "gpt-6.3-astra"
         && b.reasoning?.effort === "max" && init.headers.get("authorization") === "Bearer synthetic-model-key-1001";
       return Response.json({ id: "resp_test", object: "response", status: "completed", model: b.model,
@@ -165,7 +197,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.equal(provider.account.logins.length, 2);
   for (const id of ["gpt-only-a--g48", "gpt-only-b--g48", "gpt-shared--g48"])
     assert.ok(provider.models.some(model => model.id === id), "第二账号独有模型未进入并集");
-  assert.ok(provider.models.every(model => model.name === model.id.replace(/--g48$/g, "") + " · 同名 API0.55x"));
+  assert.ok(provider.models.every(model => model.name === model.id.replace(/--g(?:48|38)$/g, "") + " · 同名 API0.55x"));
   assert.deepEqual(provider.drawIds.sort(), ["gpt-image-fixture--g48"]);
   assert.deepEqual(provider.filmIds.sort(), ["grok-imagine-video-fixture--g48"]);
   // Fresh profile: only the normal model selection. No manual group or window setting.
@@ -213,6 +245,27 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   });
   assert.equal(result.status, 200, "模拟网关请求失败");
   assert.match(await result.text(), /ZAPI_FIXTURE_OK/);
+  const claudeSlug = "zapi-connect/claude-fable-5-2--g38";
+  const claudeEntry = catalog.find(m => m.slug === claudeSlug);
+  assert.equal(claudeEntry?.context_window, 128000);
+  // Round trip both directions through Magpie's real Responses ↔ Messages bridge.
+  const askClaude = async input => {
+    const res = await fetch(gateway.replace(/\/$/, "") + "/responses", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+      headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
+      body: JSON.stringify({ model: claudeSlug, input, store: false, stream: false, reasoning: { effort: "high" },
+        tools: [{ type: "function", name: "inspect", description: "Synthetic", parameters: {
+          type: "object", properties: { id: { type: "integer" } }, required: ["id"] } }] }),
+    });
+    assert.equal(res.status, 200, "Messages 网关请求失败");
+    return res.json();
+  };
+  const start = { type: "message", role: "user", content: "inspect_test" };
+  const call = (await askClaude([start])).output?.find(x => x.type === "function_call");
+  assert.equal(call?.name, "inspect");
+  assert.equal(JSON.parse(call.arguments).id, 7);
+  const answer = await askClaude([start, call, { type: "function_call_output", call_id: call.call_id, output: "tool_marker" }]);
+  assert.match(JSON.stringify(answer.output), /CLAUDE_ROUNDTRIP_OK/);
   const quotaRefresh = await fetch(base + "/api/usage/quotas/refresh?provider=zapi-connect", { method: "POST", headers, body: "{}" });
   assert.ok(quotaRefresh.ok, "隔离账号监测卡片刷新失败");
   await quotaRefresh.body?.cancel();
@@ -239,6 +292,8 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.ok(!disabled.models.some(model => model.id === "gpt-only-a--g48"));
   assert.ok(disabled.models.some(model => model.id === "gpt-only-b--g48"));
   assert.ok(disabled.models.some(model => model.id === "gpt-shared--g48"));
+  const claudeKey = keyOption(refs.ref(1001), 1038);
+  await setOption(claudeKey, true);
   const noApis = await setOption(secondKey, true);
   assert.equal(noApis.models.length, 0, "两个账号的 API 全关后不能留下虚假可用模型");
   const checkin = await fetch(base + "/api/usage/plugin-checkin", {
@@ -249,6 +304,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.equal(checkins.length, 2);
   assert.ok(checkins.every(row => ["claimed", "done"].includes(row.outcome)));
   await setOption(firstKey, false);
+  await setOption(claudeKey, false);
   const restored = await setOption(secondKey, false);
   assert.equal(restored.models.length, provider.models.length);
   const focus = await fetch(base + "/api/settings/plugin-option", {
@@ -260,9 +316,10 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.ok(filtered.ok, "原生分类目录刷新失败");
   await filtered.body?.cancel();
   const focused = (await (await fetch(base + "/api/providers", { headers })).json()).providers.find(item => item.id === "zapi-connect");
-  assert.deepEqual(focused.models.map(model => model.id), ["claude-fixture--g48"]);
+  assert.deepEqual(focused.models.map(model => model.id).sort(), ["claude-fable-5-2--g38", "claude-fixture--g48"]);
   console.log(JSON.stringify({
-    existingCustomWindow: existing, codexAppServer: codexRead, syntheticGatewayVerified: true, codexUltra: true, codexV2: true, codexWindow: route.context_window, compactLimit: route.auto_compact_token_limit ?? null,
+    existingCustomWindow: existing, codexAppServer: codexRead, syntheticGatewayVerified: true,
+    claudeMessagesToolRoundTrip: true, codexUltra: true, codexV2: true, codexWindow: route.context_window, compactLimit: route.auto_compact_token_limit ?? null,
     isolated: true, syntheticAccounts: 2, nativeAccountCards: 2, accountModelUnionVerified: true,
     modelFirstNamesVerified: true, nativeCategoryFilterVerified: true, nativeHealthCardsVerified: true,
     namedApiOwnershipVerified: true, nativeApiSwitchesVerified: true, allApisOffVerified: true,

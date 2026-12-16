@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0-rc.9
+
+- Codex 调用 Claude 时，插件为原生 Messages 请求复用连接。保留流式响应、工具结果和缓存控制。连接重置、断流、限流或服务端异常时，插件不重发推理。
+- 读取 Anthropic 模型目录中的输入和输出上限、推理档位与图像输入能力。缺少数据时保留保守窗口，遵守明确的服务端限制。
+- 修复 Windows 上 Magpie 启动器超时后可能过早删除 Codex 窗口初始化记录的问题。命令结果不确定时保留备份。
+- 新增 Codex Responses 经 Magpie 转为 Claude Messages 的双向工具调用验收，覆盖流式事件及工具结果回传。
+
 ## 0.6.0-rc.8
 
 - 为第 48 组 GPT-6.3 Astra 添加 Codex Ultra、Responses 和 872K 预设。在默认窗口配置上进行一次有条件的 Magpie 窗口初始化，允许关闭。
