@@ -81,7 +81,7 @@ try {
 import { createPlugin } from ${JSON.stringify(pathToFileURL(join(pluginRoot, "lib/plugin.mjs")).href)};
 import { MemoryVault } from ${JSON.stringify(pathToFileURL(join(pluginRoot, "lib/vault.mjs")).href)};
 const group = { id: 48, name: "Synthetic group", platform: "openai", status: "active", rate_multiplier: 0.55 };
-const claudeGroup = { ...group, id: 38, name: "Synthetic Claude group", platform: "anthropic", allow_messages_dispatch: false };
+const claudeGroup = { ...group, id: 38, name: "Synthetic Claude group", long_context_pricing_enabled: true, platform: "anthropic", allow_messages_dispatch: false };
 export default { id: "synthetic-zapi-accounts", server: async (input, options) => {
   const vault = new MemoryVault(), users = [1001, 1002].map((id, index) => ({
     user: { id, email: index ? "second@example.invalid" : "first@example.invalid", balance: index ? 7 : 12 },
@@ -204,6 +204,18 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   await mkdir(env.CODEX_HOME, { recursive: true });
   await writeFile(join(env.CODEX_HOME, "config.toml"), 'model = "gpt-6.3-astra"\n');
   const slug = "zapi-connect/gpt-6.3-astra--g48";
+  const selectLong = async on => {
+    const toggle = await fetch(base + "/api/settings/plugin-option", {
+      method: "POST", headers, body: JSON.stringify({ provider: "zapi-connect", key: "claude_1m", on }),
+    });
+    assert.ok(toggle.ok, "未能设置 Claude 长上下文选项");
+    await toggle.body?.cancel();
+    const updated = await fetch(base + "/api/provider/models", { method: "POST", headers, body: JSON.stringify({ id: "zapi-connect" }) });
+    assert.ok(updated.ok);
+    await updated.body?.cancel();
+  };
+  await selectLong(true);
+  const claudeSlug = "zapi-connect/claude-fable-5-2--g38";
   run(["codex", slug]);
   const codexFile = (await readdir(env.CODEX_HOME)).find(x => /^magpie-(?:desktop-)?models\.json$/.test(x));
   assert.ok(codexFile, "缺少 Codex 模型目录");
@@ -218,9 +230,9 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
     "宿主仍在 272K 提前压缩，检查 Codex 模型窗口初始化");
   assert.equal(catalog.find(m => m.slug.endsWith("gpt-shared--g48")).context_window, existing ? 96000 : 128000);
   const conf = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
-  assert.deepEqual(conf.agentContexts?.codex, existing ? { "zapi-connect/gpt-shared--g48": 96000 } : { [slug]: 872000 });
+  assert.deepEqual(conf.agentContexts?.codex, existing ? { "zapi-connect/gpt-shared--g48": 96000 } : { [slug]: 872000, [claudeSlug]: 1000000 });
   assert.equal(Boolean(conf.codexAgentsV1), existing);
-  assert.equal(existsSync(join(config, "zapi-connector", "codex-48-window-v1.json")), !existing);
+  assert.equal(existsSync(join(config, "zapi-connector", "codex-windows-v2.json")), !existing);
   // Upgrade from an older manual Max override. Only exercise the local CLI
   // in this temporary profile. The plugin itself must never clear overrides.
   if (existing) {
@@ -245,9 +257,9 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   });
   assert.equal(result.status, 200, "模拟网关请求失败");
   assert.match(await result.text(), /ZAPI_FIXTURE_OK/);
-  const claudeSlug = "zapi-connect/claude-fable-5-2--g38";
   const claudeEntry = catalog.find(m => m.slug === claudeSlug);
-  assert.equal(claudeEntry?.context_window, 128000);
+  assert.equal(claudeEntry?.context_window, 1000000);
+  if (!existing) assert.ok(!claudeEntry.auto_compact_token_limit || claudeEntry.auto_compact_token_limit >= 900000);
   // Round trip both directions through Magpie's real Responses ↔ Messages bridge.
   const askClaude = async input => {
     const res = await fetch(gateway.replace(/\/$/, "") + "/responses", {
@@ -266,6 +278,9 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.equal(JSON.parse(call.arguments).id, 7);
   const answer = await askClaude([start, call, { type: "function_call_output", call_id: call.call_id, output: "tool_marker" }]);
   assert.match(JSON.stringify(answer.output), /CLAUDE_ROUNDTRIP_OK/);
+  await selectLong(false);
+  const off = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
+  assert.deepEqual(off.agentContexts?.codex, existing ? { "zapi-connect/gpt-shared--g48": 96000 } : { [slug]: 872000 });
   const quotaRefresh = await fetch(base + "/api/usage/quotas/refresh?provider=zapi-connect", { method: "POST", headers, body: "{}" });
   assert.ok(quotaRefresh.ok, "隔离账号监测卡片刷新失败");
   await quotaRefresh.body?.cancel();
@@ -319,7 +334,8 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.deepEqual(focused.models.map(model => model.id).sort(), ["claude-fable-5-2--g38", "claude-fixture--g48"]);
   console.log(JSON.stringify({
     existingCustomWindow: existing, codexAppServer: codexRead, syntheticGatewayVerified: true,
-    claudeMessagesToolRoundTrip: true, codexUltra: true, codexV2: true, codexWindow: route.context_window, compactLimit: route.auto_compact_token_limit ?? null,
+    claudeLongOffRestored: true, claudeMessagesToolRoundTrip: true, claudeWindow: claudeEntry.context_window,
+    claudeCompact: claudeEntry.auto_compact_token_limit ?? null, codexUltra: true, codexV2: true, codexWindow: route.context_window, compactLimit: route.auto_compact_token_limit ?? null,
     isolated: true, syntheticAccounts: 2, nativeAccountCards: 2, accountModelUnionVerified: true,
     modelFirstNamesVerified: true, nativeCategoryFilterVerified: true, nativeHealthCardsVerified: true,
     namedApiOwnershipVerified: true, nativeApiSwitchesVerified: true, allApisOffVerified: true,

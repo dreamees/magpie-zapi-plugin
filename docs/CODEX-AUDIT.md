@@ -1,4 +1,18 @@
-# Codex 接入审查 · 0.6.0-rc.8
+# Codex 接入审查
+
+## 0.6.0-rc.10 补充
+
+| 范围 | 核验及限制 |
+| --- | --- |
+| Claude 工具 | 第 6、38 组的 Fable 5.2 分别完成过一次真实流式工具请求，工具名称和参数符合预期。使用本地模拟上游验证 Codex Responses 经 Magpie 转成 Messages，再将工具结果传回并生成最终文本。 |
+| 长上下文 | 可选预设、关闭恢复及自定义策略均通过隔离 Magpie 验证。计数接口与生成接口需要分开验证。两组均未进行接近 1M 的真实生成。 |
+| 等待 | 两组短请求样本不足以证明降低强度能稳定缩短等待。继续尊重推理选项，复用连接，过期时优先查目标分组。取消一次刷新不应让其他工具调用跳过权限检查。 |
+| 图片及 DeepSeek | 用合成二进制附件核对多图、蒙版和模型字段。用 Chat 样例核对 DeepSeek 推理开关和工具历史。未做这两项的付费上游验证，其他供应商插件不受影响。 |
+| 设置 | 从本版起，允许在窗口表与插件记录完全一致时按开关增删指定 Claude 线路。已有冲突策略时跳过。详见[设置及撤销](GUIDE.md#自动设置的范围与撤销)。 |
+
+接口参考包括 [Claude 模型目录](https://platform.claude.com/docs/en/api/models/list)、[Claude Token 计数](https://platform.claude.com/docs/en/build-with-claude/token-counting) 和 [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)。中转站的模型命名、权限、计费和实际接口行为需单独核实。
+
+## 0.6.0-rc.8 原始审查
 
 2026-12-16 在 Windows、Magpie 0.1.6157、Bun 1.4.5、Node 24.19.0、Codex 0.178.0-alpha.5 上核验。范围涵盖安装包、插件入口、登录和快选页、凭据、账户同步、模型目录、计费相关请求、网关、额度和签到。下表区分客户端行为、模拟结果和第三方服务能力。
 

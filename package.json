@@ -1,6 +1,6 @@
 {
   "name": "opencode-zicc-auth",
-  "version": "0.6.0-rc.9",
+  "version": "0.6.0-rc.10",
   "description": "Z-API 多账号登录、Codex Astra Ultra 与 872K、已有 API 命名与独立启停、模型分类、官网连通性、额度与每日签到，适配 Magpie。",
   "type": "module",
   "main": "./index.mjs",
@@ -24,6 +24,6 @@
     "name": "Z-API",
     "summary": { "zh": "Codex Astra Ultra 与 872K、多账号登录，按账号快选模型，已有 API 独立启停、额度、连通性与签到。", "en": "Codex Astra Ultra and 872K, multiple accounts, per-account model selection, named API controls, balance, health and check-in." },
     "maxConcurrency": 4,
-    "options": { "syncMinutes": 10, "disabledGroups": [], "disabledModels": [], "modelOverrides": {}, "autoCodexWindow": true }
+    "options": { "syncMinutes": 10, "disabledGroups": [], "disabledModels": [], "modelOverrides": {}, "autoCodexWindow": true, "claude_1m": false }
   }
 }

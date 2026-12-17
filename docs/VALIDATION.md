@@ -24,5 +24,6 @@ node scripts/smoke-accounts.mjs <解包后的插件目录> --existing
 
 - 默认配置应出现 `codexWindow: 872000`、`codexUltra: true`、`codexV2: true`，目录中不应存在 272000 的提前压缩限制。
 - `--existing` 验证已有 96000 的其他模型窗口及全局子代理开关保持不变。脚本在临时配置中模拟手工 Max 限制并恢复自动，核对 Codex 重新发现 Ultra。
+- 1M 测试核对默认配置下的 1000000 窗口、无 272K 提前压缩限制，以及关闭预设后的原表恢复。已有自定义策略时验证原窗口表保持不变。
 - Claude 测试预期 `claudeMessagesToolRoundTrip: true`。本机网关把 Responses 转成 Messages，模拟上游以 SSE 返回工具调用，测试端再回传工具结果并核对最后的文本。测试不需要真实 Key。
 - 确认两个账号独立、关闭 API 后相关模型消失、模拟网关收到预期的原始模型和合成 Key。不要在真实用户配置中执行测试用的模型切换。

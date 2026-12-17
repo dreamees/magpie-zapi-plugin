@@ -69,13 +69,25 @@ Magpie 中的 `local-vault:…` 只是本机加密凭据的引用，也不是新
 
 ### 自动设置的范围与撤销
 
-默认 `autoCodexWindow` 为 `true`。首次成功同步符合条件的模型时，插件核对 Magpie 配置目录，通过宿主命令为 Codex 的 `zapi-connect/gpt-6.3-astra--g48` 记录 872000。仅在 Codex 自定义窗口表为空且未发现相冲突的策略时执行。插件不改写 `config.toml`、不删除 `model_catalog_json`，也不强制选择模型或默认推理强度。
+默认 `autoCodexWindow` 为 `true`。首次成功同步符合条件的模型时，插件核对 Magpie 配置目录，通过宿主命令为 Codex 的 `zapi-connect/gpt-6.3-astra--g48` 记录 872000。开启 Claude 1M 预设后，还可登记下文列出的 Claude 线路。仅在窗口表为空且没有旧记录，或当前表与插件上次写入值完全相符时自动管理窗口。已有冲突策略时保留用户设置。
 
-要禁止自动设置，在首次登录前将本插件的高级选项 `autoCodexWindow` 设为 `false`。这会保留目录中的档位和窗口信息。已应用的窗口属于 Magpie，停用插件后仍可能保留。可在 Magpie 的 Codex 窗口设置里只移除这条记录并保留其他项。只读命令 `magpie model window codex` 确认表里**仅有**上述单条设置时，才可使用 `magpie model window codex off` 清空该表。保留本机初始化记录可以避免再次写入。
+要禁止自动设置，将插件高级选项 `autoCodexWindow` 设为 `false`。目录仍会提供窗口和档位信息。插件不改写 Codex 配置文件、默认模型或默认推理强度。停用或卸载后已应用的窗口可能保留。使用只读命令 `magpie model window codex` 核对，再在 Magpie 中逐项移除不需要的设置。请勿用整表清空命令覆盖其他模型。
 
-如果中转商后来调低窗口，刷新后还应核对是否保留了旧窗口。自动初始化只做一次，后续用户修改优先。详见[审查与验证](CODEX-AUDIT.md)。
+如果中转商后来调低窗口，刷新后还应核对是否保留了旧窗口。详见[审查与验证](CODEX-AUDIT.md)。
 
 ## Codex 调用 Claude
+
+### Claude 1M 预设
+
+1. 在「供应商 → Z-API → 插件选项」打开「Claude 1M · 长上下文预设」，保存并重新获取模型。若供应商手选列表中没有目标分组，先勾选对应模型。新建 Codex 会话读取更新后的目录。
+2. 预设仅适用于第 6、38 组中标记长上下文计费的原生 Anthropic 线路，且精确匹配 Claude Fable 5.2 或 Haiku 5.5。默认关闭。16 个选项位置被占满时可以用下文高级选项 `claude_1m`。
+3. 预设窗口为 1,000,000。按客户端 95% 折算时的有效预算为 950,000，还需扣除系统与工具开销。显式更小的接口限制优先。长上下文可能增加费用、等待和失败概率。预设不代替上游授权，尚未验证接近 1M 的生成。
+4. 插件通过 Magpie 在空白或由本插件维护的 Codex 窗口表里登记模型，以避开宿主 272K 提前压缩。已有其他窗口、自定义压缩和手工上限时优先保留，实际可用预算可能更小。可以用 `magpie model window codex` 核对。
+5. 撤销时保持自动窗口管理开启，关闭「Claude 1M」再刷新模型。插件只在窗口表与上次记录完全相符时撤回自己的 Claude 设置。手动调整过的表需在 Magpie 中逐项核对，避免整表重置。
+
+在等待时间敏感的任务中，可先用 Haiku 5.5 或较低的推理档。低档位也可能遇到慢线路，插件不强改显式强度，不在付费失败后自动换模型。缓存超时后仅重新查询正在调用的分组的模型目录，身份与密钥权限照常核验。其他分组不会因此延长缓存有效期。
+
+图片编辑支持多张 `image[]` 与独立 `mask`，同时支持表单和已编码的 multipart 请求体。DeepSeek V4 Pro、V4 Flash 和 V4.1 Flash 出现在 Z-API 目录时，可通过 Chat 传递推理档位和工具历史。明确的 `none` 会转为关闭思考的参数。详见 [DeepSeek 推理模式](https://api-docs.deepseek.com/guides/thinking_mode/)。单独安装的 DeepSeek 或 WorkBuddy 供应商不经过本插件。
 
 在 Codex 中选择已有的 Claude 线路。Magpie 负责将 Responses 请求和工具调用转换为 Anthropic Messages，插件按所选线路转发，保留 SSE 流、工具结果、缓存控制、Anthropic 版本和测试功能头。无需把 Claude 的原生协议强改为 OpenAI Responses。
 
@@ -263,7 +275,8 @@ API 的模型开关与签到分开：即使某个账号的所有模型 API 都�
 
 | 设置 | 说明 |
 | --- | --- |
-| `autoCodexWindow` | 首次同步自动设置符合条件的 Astra 线路的 Codex 窗口，默认 true |
+| `autoCodexWindow` | 允许自动管理本插件的 Codex 窗口，默认 true |
+| `claude_1m` | 为符合条件的 Claude 线路启用 1M 客户端预算，默认 false |
 | `syncMinutes` | 目录缓存 1–60 分钟，默认 10 |
 | `disabledGroups` | 隐藏指定分组，并拒绝该分组的直接请求 |
 | `disabledModels` | 隐藏指定内部模型 ID，并拒绝直接请求 |

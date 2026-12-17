@@ -1339,3 +1339,195 @@ test("Claude reads native input, output, effort and image capabilities and never
   assert.ok(!claudeModel().variants.ultra);
   assert.equal(astraModels({ max_tokens: 1500 })[astraId].limit.output, 16384);
 });
+
+function relayClaude(id, raw = "claude-fable-5-2", fields = {}, opts = {}, g = {}) {
+  return buildModels([{group: { ...claudeGroup, id, long_context_pricing_enabled: true, ...g },
+    models: [{ id: raw, ...fields }] }], opts)[raw + "--g" + id];
+}
+test("Claude long context is opt-in, limited to eligible routes and smaller published caps win", () => {
+  for (const id of [6, 38]) for (const raw of ["claude-fable-5-2", "claude-haiku-5-5"]) {
+    const on = { claude_1m: true };
+    assert.equal(relayClaude(id, raw).limit.context, 128000);
+    const full = relayClaude(id, raw, {}, on);
+    assert.equal(full.limit.context, 1000000);
+    assert.ok(full.variants.low && full.variants.medium && full.variants.high);
+    assert.ok(!full.variants.ultra);
+    assert.equal(relayClaude(id, raw, { max_input_tokens: 200000 }, on).limit.context, 200000);
+    assert.equal(relayClaude(id, raw, { max_context_window: 32000 }, on).limit.context, 32000);
+    assert.equal(relayClaude(id, raw, {}, on, {long_context_pricing_enabled: false}).limit.context, 128000);
+    assert.equal(relayClaude(id, raw, {}, on, {platform:"openai"}).limit.context, 128000);
+    assert.equal(relayClaude(id, raw, {}, { ...on, modelOverrides: { [raw + "--g" + id]: {context: 64000} } }).limit.context, 64000);
+  }
+  for (const [id,raw] of [[6,"claude-haiku-4-5"],[38,"claude-fable-5-2-preview"],[41,"claude-fable-5-2"]])
+    assert.equal(relayClaude(id, raw, {}, { claude_1m: true }).limit.context, 128000);
+});
+test("Messages token count uses the chosen Claude key and never falls through to generation", async () => {
+  const calls = [];
+  const f = await messagesFixture(async (url, init) => {
+    calls.push([url, JSON.parse(init.body).model, init.headers.get("x-api-key") === key.key]);
+    return Response.json({input_tokens: 17});
+  });
+  const r = await f.connector.forward(f.auth, SITE+"/v1/messages/count_tokens", {
+    body: JSON.stringify({model:claudeID,messages:[{role:"user",content:"ok"}]}) });
+  assert.equal((await r.json()).input_tokens, 17);
+  assert.deepEqual(calls, [[SITE+"/v1/messages/count_tokens", claudeRaw, true]]);
+  const denied = await fixture({client:{fetch:async()=>assert.fail("wrong route")}});
+  const bad = await denied.connector.forward(denied.auth, SITE+"/v1/messages/count_tokens", {
+    body: JSON.stringify({model:"gpt-test--g34"}) });
+  assert.equal(bad.status, 403);
+});
+test("DeepSeek V4 routes via Chat with its actual efforts and preserves tool history", async () => {
+  const native = { ...group, platform:"deepseek" };
+  const raw = "deepseek-v4-pro";
+  const m = buildModels([{group:native,models:[{id:raw}]}])[raw+"--g34"];
+  assert.deepEqual(Object.keys(m.variants), ["none","low","high","max"]);
+  assert.equal(m.api.npm, "@ai-sdk/openai-compatible");
+  const input = { model: raw+"--g34", stream:true, reasoning_effort:"high", messages:[
+    {role:"assistant",content:null,reasoning_content:"synthetic",tool_calls:[{id:"x",type:"function",function:{name:"test",arguments:"{}"}}]},
+    {role:"tool",tool_call_id:"x",content:"ok"}] };
+  const f = await fixture({client:{fetch:async (url,init)=>{
+    assert.equal(url,SITE+"/v1/chat/completions");
+    assert.equal(init.keepalive,true);
+    assert.deepEqual(JSON.parse(init.body),{...input,model:raw});
+    return new Response("ok");
+  }}});
+  await f.vault.put(f.ref,{...seed(),catalog:[{group:native,models:[{id:raw}]}]});
+  assert.equal((await f.connector.forward(f.auth,SITE+"/v1/chat/completions",{body:JSON.stringify(input)})).status,200);
+});
+test("image edits support raw multipart bytes, repeated images and mask without corrupting the boundary", async () => {
+  const f = await fixture({client:{fetch:async (url,init)=>{
+    assert.equal(url,SITE+"/v1/images/edits");
+    assert.equal(init.headers.has("content-type"),false);
+    assert.equal(init.headers.has("content-length"),false);
+    assert.equal(init.headers.has("transfer-encoding"),false);
+    assert.equal(init.body.get("model"),"gpt-image-2");
+    assert.deepEqual(init.body.getAll("image[]").map(x=>x.name),["a.png","b.png"]);
+    assert.deepEqual([...new Uint8Array(await init.body.get("mask").arrayBuffer())],[0,255,128,10]);
+    assert.equal(init.body.get("size"),"1024x1024");
+    return Response.json({data:[]});
+  }}});
+  await f.vault.put(f.ref,{...seed(),catalog:[{group,models:[{id:"gpt-image-2"}]}]});
+  const form = new FormData();
+  form.append("model","gpt-image-2--g34");
+  for(const n of ["a.png","b.png"])form.append("image[]",new Blob([n],{type:"image/png"}),n);
+  form.append("mask",new Blob([Uint8Array.of(0,255,128,10)],{type:"image/png"}),"mask.png");
+  form.append("size","1024x1024");
+  const send = async () => {
+    const req = new Request(SITE+"/v1/images/edits",{method:"POST",body:form});
+    const headers = new Headers(req.headers);
+    headers.set("transfer-encoding","chunked");
+    return f.connector.forward(f.auth,req.url,{method:"POST",headers,body:await req.arrayBuffer()});
+  };
+  assert.equal((await send()).status,200);
+  form.append("model","different--g38");
+  assert.equal((await send()).status,400);
+});
+
+test("Codex plan touches only unchanged plugin-owned windows and can undo Claude separately", async () => {
+  const { planWindows } = await import("../lib/codex.mjs");
+  const on = { claude_1m: true };
+  const one = "claude-fable-5-2--g38", two = "claude-haiku-5-5--g6";
+  const route = id => "zapi-connect/" + id;
+  const astr = { [route(astraId)]: 872000 };
+  const models = { ...astraModels(), [one]: relayClaude(38, claudeRaw, {}, on),
+    [two]: relayClaude(6, "claude-haiku-5-5", {}, on) };
+  const desired = { ...astr, [route(one)]: 1000000, [route(two)]: 1000000 };
+  const active = codex => ({agentContexts:{codex}});
+  assert.deepEqual(planWindows(models, true, {}, {}, null), desired);
+  assert.deepEqual(planWindows(models, false, active(desired), {}, desired), astr);
+  assert.equal(planWindows(models, true, active(astr), {}, null), null, "manual window");
+  assert.equal(planWindows(models, true, active({...astr, "*":500000}), {}, astr), null);
+  assert.equal(planWindows(models, true, active({...astr, [route(one)]: 256000}), {}, desired), null);
+  assert.equal(planWindows(models, true, active({}), {}, astr), null, "user already cleared map");
+  assert.deepEqual(planWindows(models, true, active(astr), {}, astr), desired);
+  assert.equal(planWindows(models, true, {contextCap:500000}, {}, null), null);
+  assert.equal(planWindows(models, true, {agentCompacts:{codex:{at:70000}}}, {}, null), null);
+  const custom={providers:[{id:"zapi-connect", contexts:{[two]:32000}}]};
+  assert.deepEqual(planWindows(models,true,{},custom,null),{...astr,[route(one)]:1000000});
+  assert.equal(planWindows({...models,[Symbol.for("magpie.fellBack")]:true},true,{}, {}, null),null);
+  assert.equal(planWindows(models,true,active({"private/id":1000000}),{},{"private/id":1000000}),null);
+  assert.deepEqual(planWindows({[one]:relayClaude(38,claudeRaw,{max_input_tokens:64000},on)},true,
+    active(desired),{},desired),{...astr,[route(two)]:1000000});
+});
+test("expired tool turns fetch the active group only without extending a peer's TTL", async () => {
+  const other = { ...group, id: 35 };
+  const keys = [key, { ...key, id: 2, group: other, group_id: 35, key: "synthetic-other" }];
+  const reads = [];
+  const f = await fixture({ client: {
+    keys: async () => structuredClone(keys), groups: async () => [group, other],
+    models: async k => { reads.push(k.id); return [{ id:"gpt-test" }]; },
+    fetch: async () => new Response("ok"),
+  } });
+  const data = await f.connector.sync(f.ref, {force:true});
+  data.syncAt = 1;
+  await f.vault.put(f.ref, data);
+  reads.length = 0;
+  const ask = id => f.connector.forward(f.auth, SITE+"/v1/responses", {body:JSON.stringify({model:"gpt-test--g"+id})});
+  assert.equal((await ask(34)).status,200);
+  assert.deepEqual(reads,[1]);
+  assert.equal((await ask(34)).status,200);
+  assert.deepEqual(reads,[1]);
+  assert.equal((await ask(35)).status,200);
+  assert.deepEqual(reads,[1,2]);
+  assert.equal((await f.vault.get(f.ref)).catalog.length,2);
+  reads.length=0;
+  await f.connector.sync(f.ref,{force:true});
+  assert.deepEqual(reads.sort(),[1,2]);
+});
+
+test("DeepSeek Flash translates none to the Chat thinking switch without dropping tool fields", async () => {
+  const raw = "deepseek-v4.1-flash";
+  const f = await fixture({client:{fetch:async (_,init)=>{
+    const b=JSON.parse(init.body);
+    assert.deepEqual(b.thinking, {type:"disabled"});
+    assert.equal(b.reasoning_effort, undefined);
+    assert.equal(b.tools[0].function.name, "inspect");
+    return new Response("ok");
+  }}});
+  await f.vault.put(f.ref,{...seed(),catalog:[{group,models:[{id:raw}]}]});
+  const response = await f.connector.forward(f.auth,SITE+"/v1/chat/completions",{
+    body:JSON.stringify({model:raw+"--g34",reasoning_effort:"none",tools:[{type:"function",function:{name:"inspect"}}]})});
+  assert.equal(response.status,200);
+});
+test("parallel expired requests on separate groups do not borrow one another's inventory", async () => {
+  const other = { ...group, id:35 }, reads=[], sent=[];
+  let revoked = false;
+  const f = await fixture({client:{
+    keys:async()=>[structuredClone(key),{...key,id:2,group_id:35,group:other,key:"other-fixture"}],
+    groups:async()=>[group,other],
+    models:async k=>{reads.push(k.id); if(k.id===2 && revoked) throw new SiteError("denied",403);return [{id:"gpt-test"}]},
+    fetch:async (_,init)=>{ sent.push(init.headers.get("authorization")===("Bearer "+key.key));return new Response("ok"); },
+  }});
+  const d=await f.connector.sync(f.ref,{force:true});
+  d.syncAt=1; await f.vault.put(f.ref,d);
+  revoked=true; reads.length=0;
+  const ask=n=>f.connector.forward(f.auth,SITE+"/v1/responses",{body:JSON.stringify({model:"gpt-test--g"+n})});
+  const res=await Promise.all([ask(34),ask(35)]);
+  assert.deepEqual(res.map(x=>x.status),[200,403]);
+  assert.deepEqual(reads,[1,2]);
+  assert.deepEqual(sent,[true]);
+});
+
+test("a cancelled directory read cannot make a waiting tool call reuse stale permissions", async () => {
+  let started, calls = 0;
+  const ready = new Promise(resolve => { started = resolve; });
+  const first = new AbortController();
+  const f = await fixture({ client: {
+    keys: async (_token, signal) => {
+      calls++;
+      if (calls > 1) return [];
+      started();
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once:true}));
+    },
+  }});
+  const old = seed();
+  old.syncAt = 1;
+  await f.vault.put(f.ref, old);
+  const abandoned = f.connector.sync(f.ref, {targetGroup:35, signal:first.signal});
+  await ready;
+  const second = f.connector.sync(f.ref, {targetGroup:34});
+  first.abort();
+  await assert.rejects(abandoned, {name:"AbortError"});
+  assert.deepEqual((await second).catalog, []);
+  assert.equal(calls, 2);
+});
