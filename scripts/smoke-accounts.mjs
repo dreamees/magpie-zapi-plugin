@@ -100,7 +100,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
       primary_status: "operational", primary_latency_ms: 1234, availability_7d: 99.5,
       last_checked_at: new Date().toISOString() }] }),
     models: async key => key.id === 1038 ? [{ id: "claude-fable-5-2" }] : [{ id: key.id === 1001 ? "gpt-only-a" : "gpt-only-b" }, { id: "gpt-shared" }, { id: "claude-fixture" },
-      ...(key.id === 1001 ? [{ id: "gpt-6.3-astra" }, { id: "gpt-image-fixture" }, { id: "grok-imagine-video-fixture" }] : [])],
+      ...(key.id === 1001 ? [{ id: "gpt-6.3-astra" }, { id: "gpt-image-2.6" }, { id: "grok-imagine-video-fixture" }] : [])],
     checkinStatus: async token => ({ enabled: true, eligible: true,
       claimed_today: checked.has(token), today_reward: 0.1 }),
     claim: async token => { checked.add(token); return { reward: 0.1 }; },
@@ -156,6 +156,10 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
       expires: Date.now() + 3600000, zapiVault: refs.ref(id),
       accountId: index ? "second@example.invalid" : "first@example.invalid", uid: String(id) },
   ]))));
+  await mkdir(env.CODEX_HOME, { recursive: true });
+  const originalToml = 'model = "gpt-6.3-astra"\n' + (existing ?
+    '[mcp_servers.zapi-images]\ncommand = "custom-owned"\nenabled = false\n' : '');
+  await writeFile(join(env.CODEX_HOME, "config.toml"), originalToml);
   const webPort = await freePort();
   const base = `http://127.0.0.1:${webPort}`;
   child = spawn(executable, ["web", "--gateway", "--no-open", "--addr", `127.0.0.1:${webPort}`], {
@@ -198,24 +202,51 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   for (const id of ["gpt-only-a--g48", "gpt-only-b--g48", "gpt-shared--g48"])
     assert.ok(provider.models.some(model => model.id === id), "第二账号独有模型未进入并集");
   assert.ok(provider.models.every(model => model.name === model.id.replace(/--g(?:48|38)$/g, "") + " · 同名 API0.55x"));
-  assert.deepEqual(provider.drawIds.sort(), ["gpt-image-fixture--g48"]);
+  assert.deepEqual(provider.drawIds.sort(), ["gpt-image-2.6--g48"]);
   assert.deepEqual(provider.filmIds.sort(), ["grok-imagine-video-fixture--g48"]);
   // Fresh profile: only the normal model selection. No manual group or window setting.
-  await mkdir(env.CODEX_HOME, { recursive: true });
-  await writeFile(join(env.CODEX_HOME, "config.toml"), 'model = "gpt-6.3-astra"\n');
+  const mcpConfig = await readFile(join(env.CODEX_HOME,"config.toml"),"utf8");
+  assert.match(mcpConfig, /model = "gpt-6.3-astra"/);
+  if (existing) {
+    assert.ok(mcpConfig.includes("custom-owned") && !mcpConfig.includes("image-mcp.mjs"));
+  } else {
+    assert.match(mcpConfig,/image-mcp\.mjs/);
+    const imageService = JSON.parse(run(["library","mcp","show","zapi-images"]));
+    assert.equal(imageService.local,true);
+    assert.equal(imageService.hub,"direct");
+    assert.deepEqual(imageService.agents,["codex"]);
+    const rpc = spawnSync(imageService.command,imageService.args,{
+      env, cwd:sandbox, windowsHide:true, timeout:15000, encoding:"utf8",
+      input:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})+"\n",
+    });
+    assert.equal(rpc.status,0);
+    assert.deepEqual(JSON.parse(rpc.stdout).result.tools.map(t=>t.name),
+      ["zapi_image_quote","zapi_generate_image","zapi_image_result","zapi_image_jobs","zapi_image_usage"]);
+  }
   const slug = "zapi-connect/gpt-6.3-astra--g48";
+  const claudeSlug = "zapi-connect/claude-fable-5-2--g38";
   const selectLong = async on => {
     const toggle = await fetch(base + "/api/settings/plugin-option", {
       method: "POST", headers, body: JSON.stringify({ provider: "zapi-connect", key: "claude_1m", on }),
     });
     assert.ok(toggle.ok, "未能设置 Claude 长上下文选项");
     await toggle.body?.cancel();
-    const updated = await fetch(base + "/api/provider/models", { method: "POST", headers, body: JSON.stringify({ id: "zapi-connect" }) });
-    assert.ok(updated.ok);
-    await updated.body?.cancel();
+    // On Windows the CLI launcher can exit before its writer. Wait for
+    // the actual policy, keeping the exact table assertions below.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const updated = await fetch(base + "/api/provider/models", { method: "POST", headers, body: JSON.stringify({ id: "zapi-connect" }) });
+      assert.ok(updated.ok);
+      await updated.body?.cancel();
+      if (existing) return;
+      for (let n = 0; n < 10; n++) {
+        const state = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
+        if (state.agentContexts?.codex?.[claudeSlug] === (on ? 1000000 : undefined)) return;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    }
+    assert.fail("Claude policy did not reach the expected state");
   };
   await selectLong(true);
-  const claudeSlug = "zapi-connect/claude-fable-5-2--g38";
   run(["codex", slug]);
   const codexFile = (await readdir(env.CODEX_HOME)).find(x => /^magpie-(?:desktop-)?models\.json$/.test(x));
   assert.ok(codexFile, "缺少 Codex 模型目录");
@@ -332,7 +363,27 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   await filtered.body?.cancel();
   const focused = (await (await fetch(base + "/api/providers", { headers })).json()).providers.find(item => item.id === "zapi-connect");
   assert.deepEqual(focused.models.map(model => model.id).sort(), ["claude-fable-5-2--g38", "claude-fixture--g48"]);
+  if (!existing) {
+    // Exercise opt-out through the same host command and verify that a
+    // removed library entry cannot authorize image calls.
+    const service = JSON.parse(run(["library","mcp","show","zapi-images"]));
+    const moduleURL = pathToFileURL(join(pluginRoot,"lib","image-install.mjs")).href;
+    const disable = join(sandbox,"disable.mjs");
+    await writeFile(disable, [
+      "import {setupImages} from " + JSON.stringify(moduleURL) + ";",
+      "const state = await setupImages({project:{id:'magpie'},directory:process.argv[2]}, {}, false);",
+      "console.log(state);",
+    ].join("\n"));
+    const removal = spawnSync(service.command,[disable,config],{
+      env:{...env,MAGPIE_EXE:isAbsolute(executable)?executable:
+        spawnSync(process.platform==="win32"?"where.exe":"which",[executable],{env,encoding:"utf8",windowsHide:true}).stdout.trim().split(/\r?\n/)[0]},cwd:sandbox,windowsHide:true,timeout:20000,encoding:"utf8",
+    });
+    assert.equal(removal.stdout.trim(),"removed");
+    const after = await readFile(join(env.CODEX_HOME,"config.toml"),"utf8");
+    assert.ok(!after.includes("image-mcp.mjs") && after.includes("model = "));
+  }
   console.log(JSON.stringify({
+    imageOptOut:existing?"custom-preserved":"removed",
     existingCustomWindow: existing, codexAppServer: codexRead, syntheticGatewayVerified: true,
     claudeLongOffRestored: true, claudeMessagesToolRoundTrip: true, claudeWindow: claudeEntry.context_window,
     claudeCompact: claudeEntry.auto_compact_token_limit ?? null, codexUltra: true, codexV2: true, codexWindow: route.context_window, compactLimit: route.auto_compact_token_limit ?? null,
@@ -340,7 +391,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
     modelFirstNamesVerified: true, nativeCategoryFilterVerified: true, nativeHealthCardsVerified: true,
     namedApiOwnershipVerified: true, nativeApiSwitchesVerified: true, allApisOffVerified: true,
     twoAccountCheckinWithApisOffVerified: true,
-    nativeImageModels: 1, nativeVideoModels: 1, paidGenerationRequests: 0,
+    imageMcp:existing?"custom-preserved":"registered-and-listed", nativeImageModels: 1, nativeVideoModels: 1, paidGenerationRequests: 0,
   }, null, 2));
 } finally {
   if (control) await fetch(control.base + "/api/window/quit?now=1", { method: "POST", headers: control.headers, body: "{}" }).catch(() => {});

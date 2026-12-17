@@ -1531,3 +1531,28 @@ test("a cancelled directory read cannot make a waiting tool call reuse stale per
   assert.deepEqual((await second).catalog, []);
   assert.equal(calls, 2);
 });
+
+test("image account card shows current Key quote and spend without repeated polling",async()=>{
+  let reads=0;
+  const {connector,ref,auth,vault}=await fixture({client:{
+    request:async(path,init)=>{
+      reads++;
+      assert.equal(init.method,"GET");
+      if(path.startsWith("/v1/images/pricing")){
+        assert.equal(init.apiKey,key.key);
+        return {tiers:{"1K":{unit_price:0.02}}};
+      }
+      assert.equal(init.token,seed().access);
+      return {items:[{api_key_id:key.id,group_id:34,model:"gpt-image-2.6",image_count:1,
+        created_at:new Date().toISOString(),actual_cost:0.02}]};
+    },
+  }});
+  const data=seed();
+  data.catalog[0].models=[{id:"gpt-image-2.6",keyIds:[key.id]}];
+  await vault.put(ref,data);
+  for(let i=0;i<2;i++){
+    const {windows}=await connector.usage(auth);
+    assert.ok(windows.some(w=>w.name.includes("gpt-image-2.6")&&w.display.includes("1K $0.02")&&w.display.includes("1 张")));
+  }
+  assert.equal(reads,2);
+});

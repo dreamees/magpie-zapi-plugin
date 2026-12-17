@@ -10,6 +10,10 @@
 Claude Code 可运行 `magpie statusline zapi-connect` 核对页脚文本。Codex 可运行 `magpie codex statusline` 检查开关，重新打开 CLI 后用经过 Magpie 的 Z-API 会话核对实际页脚。账户余额来自上次读取的网站数据。官网连通性展示站点样本，实际推理取决于所选账号和线路。
 
 
+## 生图验收
+
+运行 npm test 验证报价限制、任务恢复、账户和 Key 权限、图片下载、去重、账单过滤和错误脱敏。隔离 Magpie 测试会核对新装是否只给 Codex 注册本机 direct 服务、能否列出五个工具及撤销，已有同名手工配置应原样保留。隔离测试不会提交收费图片。需要实际出图时，应先查目标线路价格，提交一次后重启客户端，再用原任务编号取回，并核对站点用量表。
+
 ## Codex 回归
 
 在装有 Magpie 的机器上运行。使用本地 Bun 时可通过环境变量 `MAGPIE_BUN` 指定绝对路径。将 `CODEX_BIN` 指向本机 Codex CLI 后，脚本还会启动隔离的 `app-server`，检查 `model/list` 能否看到 Ultra。未指定时跳过这一步，输出 `codexAppServer: false`。
