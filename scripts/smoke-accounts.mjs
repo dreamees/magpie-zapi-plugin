@@ -99,7 +99,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
     monitors: async () => ({ items: [{ group_name: group.name, primary_model: "gpt-shared",
       primary_status: "operational", primary_latency_ms: 1234, availability_7d: 99.5,
       last_checked_at: new Date().toISOString() }] }),
-    models: async key => key.id === 1038 ? [{ id: "claude-fable-5-2" }] : [{ id: key.id === 1001 ? "gpt-only-a" : "gpt-only-b" }, { id: "gpt-shared" }, { id: "claude-fixture" },
+    models: async key => key.id === 1038 ? [{ id: "claude-fable-5-2" }, { id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }] : [{ id: key.id === 1001 ? "gpt-only-a" : "gpt-only-b" }, { id: "gpt-shared" }, { id: "claude-fixture" },
       ...(key.id === 1001 ? [{ id: "gpt-6.3-astra" }, { id: "gpt-image-2.6" }, { id: "grok-imagine-video-fixture" }] : [])],
     checkinStatus: async token => ({ enabled: true, eligible: true,
       claimed_today: checked.has(token), today_reward: 0.1 }),
@@ -225,6 +225,8 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   }
   const slug = "zapi-connect/gpt-6.3-astra--g48";
   const claudeSlug = "zapi-connect/claude-fable-5-2--g38";
+  const opusSlug = "zapi-connect/claude-opus-5-5--g38";
+  const sonnetSlug = "zapi-connect/claude-sonnet-5-5--g38";
   const selectLong = async on => {
     const toggle = await fetch(base + "/api/settings/plugin-option", {
       method: "POST", headers, body: JSON.stringify({ provider: "zapi-connect", key: "claude_1m", on }),
@@ -240,7 +242,8 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
       if (existing) return;
       for (let n = 0; n < 10; n++) {
         const state = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
-        if (state.agentContexts?.codex?.[claudeSlug] === (on ? 1000000 : undefined)) return;
+        if ([claudeSlug, opusSlug, sonnetSlug].every(key =>
+          state.agentContexts?.codex?.[key] === (on ? 1000000 : undefined))) return;
         await new Promise(resolve => setTimeout(resolve, 250));
       }
     }
@@ -261,7 +264,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
     "宿主仍在 272K 提前压缩，检查 Codex 模型窗口初始化");
   assert.equal(catalog.find(m => m.slug.endsWith("gpt-shared--g48")).context_window, existing ? 96000 : 128000);
   const conf = JSON.parse(await readFile(join(config, "settings.json"), "utf8"));
-  assert.deepEqual(conf.agentContexts?.codex, existing ? { "zapi-connect/gpt-shared--g48": 96000 } : { [slug]: 872000, [claudeSlug]: 1000000 });
+  assert.deepEqual(conf.agentContexts?.codex, existing ? { "zapi-connect/gpt-shared--g48": 96000 } : { [slug]: 872000, [claudeSlug]: 1000000, [opusSlug]: 1000000, [sonnetSlug]: 1000000 });
   assert.equal(Boolean(conf.codexAgentsV1), existing);
   assert.equal(existsSync(join(config, "zapi-connector", "codex-windows-v2.json")), !existing);
   // Upgrade from an older manual Max override. Only exercise the local CLI
@@ -289,6 +292,11 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.equal(result.status, 200, "模拟网关请求失败");
   assert.match(await result.text(), /ZAPI_FIXTURE_OK/);
   const claudeEntry = catalog.find(m => m.slug === claudeSlug);
+  for (const id of [opusSlug, sonnetSlug]) {
+    const model = catalog.find(m => m.slug === id);
+    assert.equal(model?.context_window, 1000000);
+    if (!existing) assert.ok(!model.auto_compact_token_limit || model.auto_compact_token_limit >= 900000);
+  }
   assert.equal(claudeEntry?.context_window, 1000000);
   if (!existing) assert.ok(!claudeEntry.auto_compact_token_limit || claudeEntry.auto_compact_token_limit >= 900000);
   // Round trip both directions through Magpie's real Responses ↔ Messages bridge.
@@ -362,7 +370,7 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   assert.ok(filtered.ok, "原生分类目录刷新失败");
   await filtered.body?.cancel();
   const focused = (await (await fetch(base + "/api/providers", { headers })).json()).providers.find(item => item.id === "zapi-connect");
-  assert.deepEqual(focused.models.map(model => model.id).sort(), ["claude-fable-5-2--g38", "claude-fixture--g48"]);
+  assert.deepEqual(focused.models.map(model => model.id).sort(), ["claude-fable-5-2--g38", "claude-fixture--g48", "claude-opus-5-5--g38", "claude-sonnet-5-5--g38"]);
   if (!existing) {
     // Exercise opt-out through the same host command and verify that a
     // removed library entry cannot authorize image calls.
@@ -385,6 +393,8 @@ export default { id: "synthetic-zapi-accounts", server: async (input, options) =
   console.log(JSON.stringify({
     imageOptOut:existing?"custom-preserved":"removed",
     existingCustomWindow: existing, codexAppServer: codexRead, syntheticGatewayVerified: true,
+    opus55Window: catalog.find(m => m.slug === opusSlug).context_window,
+    sonnet55Window: catalog.find(m => m.slug === sonnetSlug).context_window,
     claudeLongOffRestored: true, claudeMessagesToolRoundTrip: true, claudeWindow: claudeEntry.context_window,
     claudeCompact: claudeEntry.auto_compact_token_limit ?? null, codexUltra: true, codexV2: true, codexWindow: route.context_window, compactLimit: route.auto_compact_token_limit ?? null,
     isolated: true, syntheticAccounts: 2, nativeAccountCards: 2, accountModelUnionVerified: true,

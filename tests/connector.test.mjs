@@ -1345,7 +1345,11 @@ function relayClaude(id, raw = "claude-fable-5-2", fields = {}, opts = {}, g = {
     models: [{ id: raw, ...fields }] }], opts)[raw + "--g" + id];
 }
 test("Claude long context is opt-in, limited to eligible routes and smaller published caps win", () => {
-  for (const id of [6, 38]) for (const raw of ["claude-fable-5-2", "claude-haiku-5-5"]) {
+  for (const id of [6, 38]) for (const raw of [
+    "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+    "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-fable-5-2",
+    "claude-fable-5-1", "claude-fable-5", "claude-haiku-5-5",
+  ]) {
     const on = { claude_1m: true };
     assert.equal(relayClaude(id, raw).limit.context, 128000);
     const full = relayClaude(id, raw, {}, on);
@@ -1358,8 +1362,38 @@ test("Claude long context is opt-in, limited to eligible routes and smaller publ
     assert.equal(relayClaude(id, raw, {}, on, {platform:"openai"}).limit.context, 128000);
     assert.equal(relayClaude(id, raw, {}, { ...on, modelOverrides: { [raw + "--g" + id]: {context: 64000} } }).limit.context, 64000);
   }
-  for (const [id,raw] of [[6,"claude-haiku-4-5"],[38,"claude-fable-5-2-preview"],[41,"claude-fable-5-2"]])
+  for (const [id,raw] of [
+    [6,"claude-haiku-4-5"], [38,"claude-fable-5-2-preview"], [41,"claude-fable-5-2"],
+    [38,"claude-sonnet-5-5-5"], [6,"claude-opus-4-5-20251101"], [38,"claude-sonnet-4-5"],
+    [38,"claude-opus-5-5-preview"], [17,"claude-opus-5-5"],
+  ])
     assert.equal(relayClaude(id, raw, {}, { claude_1m: true }).limit.context, 128000);
+});
+test("Opus 5.5 upgrades the rc.11 window map and preserves manual settings", async () => {
+  const { planWindows } = await import("../lib/codex.mjs");
+  const on = { claude_1m: true }, old = {}, fresh = {}, models = {};
+  for (const group of [6, 38]) {
+    for (const raw of ["claude-fable-5-2", "claude-haiku-5-5"])
+      old["zapi-connect/" + raw + "--g" + group] = 1000000;
+    for (const raw of ["claude-opus-5-5","claude-sonnet-5-5"]) {
+      const id = raw + "--g" + group;
+      models[id] = relayClaude(group,raw,{},on);
+      fresh["zapi-connect/" + id] = 1000000;
+    }
+  }
+  const conf = codex => ({agentContexts:{codex}});
+  const expected = {...old,...fresh};
+  assert.deepEqual(planWindows(models,true,conf(old),{},old),expected);
+  assert.equal(planWindows(models,true,conf(expected),{},expected),null);
+  assert.deepEqual(planWindows(models,false,conf(expected),{},expected),{});
+  assert.equal(planWindows(models,true,conf({...old,"other/model":64000}),{},old),null);
+  assert.equal(planWindows(models,true,conf(old),{},null),null);
+  const capped = relayClaude(38,"claude-opus-5-5",{max_input_tokens:200000},on);
+  const id = "claude-opus-5-5--g38";
+  assert.equal(capped.limit.context,200000);
+  const reduced = {...expected};
+  delete reduced["zapi-connect/"+id];
+  assert.deepEqual(planWindows({[id]:capped},true,conf(expected),{},expected),reduced);
 });
 test("Messages token count uses the chosen Claude key and never falls through to generation", async () => {
   const calls = [];
@@ -1444,6 +1478,8 @@ test("Codex plan touches only unchanged plugin-owned windows and can undo Claude
   assert.equal(planWindows(models, true, {agentCompacts:{codex:{at:70000}}}, {}, null), null);
   const custom={providers:[{id:"zapi-connect", contexts:{[two]:32000}}]};
   assert.deepEqual(planWindows(models,true,{},custom,null),{...astr,[route(one)]:1000000});
+  assert.deepEqual(planWindows(models,true,active(desired),custom,desired),{...astr,[route(one)]:1000000},
+    "a newly entered provider limit must take precedence over a previous preset");
   assert.equal(planWindows({...models,[Symbol.for("magpie.fellBack")]:true},true,{}, {}, null),null);
   assert.equal(planWindows(models,true,active({"private/id":1000000}),{},{"private/id":1000000}),null);
   assert.deepEqual(planWindows({[one]:relayClaude(38,claudeRaw,{max_input_tokens:64000},on)},true,
@@ -1555,4 +1591,57 @@ test("image account card shows current Key quote and spend without repeated poll
     assert.ok(windows.some(w=>w.name.includes("gpt-image-2.6")&&w.display.includes("1K $0.02")&&w.display.includes("1 张")));
   }
   assert.equal(reads,2);
+});
+test("GPT 1M applies only to known Responses routes, preserving Astra 872K, explicit caps and opt-outs", async () => {
+  const {planWindows}=await import("../lib/codex.mjs");
+  const on={gpt_1m:true};
+  const make=(groupId,raw,opts=on,source={},g={})=>buildModels([{
+    group:{...group,id:groupId,long_context_pricing_enabled:true,...g},models:[{id:raw,...source}],
+  }],opts)[raw+"--g"+groupId];
+  const models={};
+  for (const n of [28,34,46]) {
+    const names=["gpt-6.3-astra","gpt-6.2-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6.1-sol",
+      "gpt-6-sol","gpt-6-astra","gpt-6-luna","gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna"];
+    if(n===28)names.push("gpt-4.1","gpt-4.1-mini","gpt-5.4","gpt-5.5");
+    for(const raw of names) {
+      const id=raw+"--g"+n;
+      const model=make(n,raw);
+      assert.equal(model.limit.context,1000000,id);
+      assert.equal(make(n,raw,{}).limit.context,128000);
+      assert.equal(make(n,raw,on,{max_context_window:256000}).limit.context,256000);
+      assert.equal(make(n,raw,on,{limit:{input:96000}}).limit.context,96000);
+      assert.equal(make(n,raw,on,{}, {long_context_pricing_enabled:false}).limit.context,128000);
+      assert.equal(make(n,raw,{...on,modelOverrides:{[id]:{protocol:"chat"}}}).limit.context,128000);
+      assert.equal(model.variants?.ultra,undefined);
+      models[id]=model;
+    }
+  }
+  for(const raw of ["gpt-4o","gpt-5","gpt-5.2","gpt-5.4-mini","gpt-5.4-nano","gpt-6.3-astra-test","gpt-6.1-astra"])
+    assert.equal(make(28,raw).limit.context,128000);
+  assert.equal(make(41,"gpt-6.3-astra").limit.context,128000);
+  assert.equal(make(48,"gpt-6.3-astra").limit.context,872000);
+  const previous={"zapi-connect/claude-opus-5-5--g38":1000000};
+  const settings=codex=>({agentContexts:{codex}});
+  const after=planWindows(models,true,settings(previous),{},previous,true);
+  assert.equal(Object.keys(after).length,38);
+  assert.deepEqual(planWindows(models,true,settings(after),{},after,false),previous);
+  assert.equal(planWindows(models,false,{...settings(after),pluginOptions:{"zapi-connect":{gpt_1m:true,claude_1m:true}}},{},after,false),null);
+  assert.equal(planWindows(models,true,settings({...after,"any":91000}),{},after,false),null);
+});
+test("the two long presets keep all eight native API controls within the host limit", async () => {
+  const items = Array.from({length:8}, (_,i) => ({
+    id:i+1,key:"off_api_"+i,name:"local "+i,group:"example",user:{id:1},disabled:i===2,
+  }));
+  const account = {hasClaudeLong:true,hasGptLong:true};
+  const connector = { accounts:new Map([["example",account]]), keyControls:() => items };
+  const hooks = await createPlugin({}, {}, {connector});
+  const options = hooks.auth.options;
+  const keys = options.map(o => o.key);
+  assert.equal(new Set(keys).size,16);
+  assert.equal(keys.length,16);
+  for (const item of items) assert.equal(options.find(o => o.key===item.key)?.default,item.disabled);
+  for (const key of ["claude_1m","gpt_1m"]) assert.equal(options.find(o => o.key===key)?.default,false);
+  account.hasGptLong=false;
+  assert.ok(hooks.auth.options.some(o => o.key==="only_grok"));
+  assert.ok(!hooks.auth.options.some(o => o.key==="gpt_1m"));
 });

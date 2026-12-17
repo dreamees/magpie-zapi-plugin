@@ -1,5 +1,13 @@
 # Codex 接入审查
 
+## 0.6.0-rc.12 长窗口兼容
+
+旧预设只登记两种 Claude 型号，遗漏的 Opus 5.5 采用 128000 缺省值，按 95% 有效比例显示约 122K。目录和自动压缩设置现在共用经核对的名单。当前支持的组合中有 24 条 Claude 路线和 37 条 GPT 路线。名额仅表示插件可识别的分组与型号，账号可用集合以实际查询为准。
+
+参考 [Claude 型号与上下文](https://platform.claude.com/docs/en/models/overview)、[GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1)、[GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4)、[GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini)、[GPT-5.6 Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol) 和 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。针对官方 API 规格至少 100 万且中转目录未返回较低限制的型号，客户端预设统一采用 100 万。未进行百万 token 的收费推理。
+
+使用本地模拟的 Responses 服务和隔离的 Codex 0.178.0-alpha.5 检查 `thread/tokenUsage/updated`。Opus 5.5、Fable 5.2 和两条 GPT-6.3 Astra 长窗口路线均报告 950000，第 48 组报告 828400。此结果验证客户端预算。Magpie 0.1.6157 的桌面目录偶尔保留旧的 272000 压缩阈值，即使宿主新导出的目录已正确。升级后请在新会话核对。
+
 ## 0.6.0-rc.11 生图
 
 验证环境为 Windows、Magpie 0.1.6157、Codex CLI 0.178.0-alpha.5。默认共享网关在新增工具后可能仍返回 404。插件通过 Magpie 将该工具单独设为 direct，Codex 可以启动它。实际验证包含工具发现、实时价格、一次单图异步提交、重开隔离客户端、按本地编号取回 PNG 和账单查询。独立的文件夹安装、手工同名 MCP 保护、自动撤销用隔离配置验证。编辑使用合成上游测试，未验证其他平台的 Magpie 自动注册。详见[操作说明](GUIDE.md#codex-生图与账单)。
